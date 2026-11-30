@@ -5,13 +5,14 @@ using Invest.Sign.Router.Infrastructure.Stages;
 namespace Invest.Sign.Router.IntegrationTests.Stages;
 
 /// <summary>Тесты файловой системы; Docker не нужен. Каждый тест работает в собственном временном каталоге.</summary>
-public sealed class FileSigningStageHandlerTests : IDisposable
+public sealed class FileSigningStagesTests : IDisposable
 {
     private readonly string _base = Path.Combine(Path.GetTempPath(), "sgn-filesign-" + Guid.NewGuid().ToString("N"));
     private readonly FileSigningOptions _options;
-    private readonly FileSigningStageHandler _handler;
+    private readonly SendToSigningStageHandler _send;
+    private readonly WaitSignedStageHandler _wait;
 
-    public FileSigningStageHandlerTests()
+    public FileSigningStagesTests()
     {
         _options = new FileSigningOptions
         {
@@ -22,39 +23,40 @@ public sealed class FileSigningStageHandlerTests : IDisposable
         };
         Directory.CreateDirectory(_options.SourceDirectory);
         Directory.CreateDirectory(_options.SignedDirectory);
-        _handler = new FileSigningStageHandler(_options);
+        _send = new SendToSigningStageHandler(_options);
+        _wait = new WaitSignedStageHandler(_options);
     }
 
     public void Dispose() => Directory.Delete(_base, recursive: true);
 
     [Fact]
-    public async Task Start_moves_file_from_source_to_signing_directory()
+    public async Task Send_moves_file_from_source_to_signing_directory()
     {
         Write(_options.SourceDirectory, "doc.pdf", "content");
 
-        var outcome = await _handler.StartAsync(Stage(), default);
+        var outcome = await _send.ExecuteAsync(Stage(), default);
 
-        Assert.IsType<StageOutcome.Waiting>(outcome);
+        Assert.IsType<StageOutcome.Done>(outcome);
         Assert.False(File.Exists(Path.Combine(_options.SourceDirectory, "doc.pdf")));
         Assert.Equal("content", await File.ReadAllTextAsync(Path.Combine(_options.SigningDirectory, "doc.pdf")));
     }
 
     [Fact]
-    public async Task Repeated_start_after_move_is_a_no_op()
+    public async Task Repeated_send_after_move_is_a_no_op()
     {
         Write(_options.SourceDirectory, "doc.pdf", "content");
-        await _handler.StartAsync(Stage(), default);
+        await _send.ExecuteAsync(Stage(), default);
 
-        var outcome = await _handler.StartAsync(Stage(), default);
+        var outcome = await _send.ExecuteAsync(Stage(), default);
 
-        Assert.IsType<StageOutcome.Waiting>(outcome);
+        Assert.IsType<StageOutcome.Done>(outcome);
         Assert.True(File.Exists(Path.Combine(_options.SigningDirectory, "doc.pdf")));
     }
 
     [Fact]
-    public async Task Start_without_source_file_is_a_technical_error()
+    public async Task Send_without_source_file_is_a_technical_error()
     {
-        await Assert.ThrowsAsync<FileNotFoundException>(() => _handler.StartAsync(Stage(), default));
+        await Assert.ThrowsAsync<FileNotFoundException>(() => _send.ExecuteAsync(Stage(), default));
     }
 
     [Theory]
@@ -64,27 +66,26 @@ public sealed class FileSigningStageHandlerTests : IDisposable
     [InlineData("""{"other":"doc.pdf"}""")]
     public async Task Invalid_or_missing_file_name_fails_the_stage(string attributes)
     {
-        var outcome = await _handler.StartAsync(Stage(attributes), default);
-
-        Assert.IsType<StageOutcome.Failed>(outcome);
+        Assert.IsType<StageOutcome.Failed>(await _send.ExecuteAsync(Stage(attributes), default));
+        Assert.IsType<StageOutcome.Failed>(await _wait.ExecuteAsync(Stage(attributes), default));
     }
 
     [Fact]
-    public async Task Check_waits_until_both_file_and_signature_appear()
+    public async Task Wait_waits_until_both_file_and_signature_appear()
     {
         Write(_options.SignedDirectory, "doc.pdf", "signed");
 
-        Assert.IsType<StageOutcome.Waiting>(await _handler.CheckAsync(Stage(), default));
+        Assert.IsType<StageOutcome.Waiting>(await _wait.ExecuteAsync(Stage(), default));
         Assert.True(File.Exists(Path.Combine(_options.SignedDirectory, "doc.pdf")));
     }
 
     [Fact]
-    public async Task Check_moves_file_and_signature_to_final_directory_and_returns_signature()
+    public async Task Wait_moves_file_and_signature_to_final_directory_and_returns_signature()
     {
         Write(_options.SignedDirectory, "doc.pdf", "signed");
         Write(_options.SignedDirectory, "doc.pdf.sig", "signature");
 
-        var outcome = await _handler.CheckAsync(Stage(), default);
+        var outcome = await _wait.ExecuteAsync(Stage(), default);
 
         var done = Assert.IsType<StageOutcome.Done>(outcome);
         Assert.Equal("doc.pdf.sig", done.File!.FileRef);
@@ -95,25 +96,25 @@ public sealed class FileSigningStageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Check_after_partial_move_completes_the_move()
+    public async Task Wait_after_partial_move_completes_the_move()
     {
         Write(_options.FinalDirectory, "doc.pdf", "signed");
         Write(_options.SignedDirectory, "doc.pdf.sig", "signature");
 
-        var done = Assert.IsType<StageOutcome.Done>(await _handler.CheckAsync(Stage(), default));
+        var done = Assert.IsType<StageOutcome.Done>(await _wait.ExecuteAsync(Stage(), default));
 
         Assert.Equal("signature"u8.ToArray(), done.File!.Content);
         Assert.Empty(Directory.GetFiles(_options.SignedDirectory));
     }
 
     [Fact]
-    public async Task Check_does_not_touch_a_file_that_is_still_being_written()
+    public async Task Wait_does_not_touch_a_file_that_is_still_being_written()
     {
         Write(_options.SignedDirectory, "doc.pdf", "signed");
         await using var writer = new FileStream(
             Path.Combine(_options.SignedDirectory, "doc.pdf.sig"), FileMode.Create, FileAccess.Write, FileShare.None);
 
-        Assert.IsType<StageOutcome.Waiting>(await _handler.CheckAsync(Stage(), default));
+        Assert.IsType<StageOutcome.Waiting>(await _wait.ExecuteAsync(Stage(), default));
         Assert.True(File.Exists(Path.Combine(_options.SignedDirectory, "doc.pdf")));
     }
 

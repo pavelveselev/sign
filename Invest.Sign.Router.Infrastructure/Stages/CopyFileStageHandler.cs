@@ -86,7 +86,7 @@ public sealed class CopyFileStageHandler : IStageHandler
         _timeout = options.CopyTimeout;
     }
 
-    public async Task<StageOutcome> StartAsync(StageContext stage, CancellationToken cancellationToken)
+    public async Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken)
     {
         var settings = stage.GetSettings<CopyFileStageSettings>();
 
@@ -124,10 +124,6 @@ public sealed class CopyFileStageHandler : IStageHandler
         });
         return new StageOutcome.Done(Data: data);
     }
-
-    /// <summary>Этап завершается в <see cref="StartAsync"/> и в <c>REQUESTED</c> не бывает.</summary>
-    public Task<StageOutcome> CheckAsync(StageContext stage, CancellationToken cancellationToken) =>
-        throw new InvalidOperationException($"Copy file stage '{stage.StageKey}' completes on start and is never polled.");
 
     public IReadOnlyList<string> ValidateSettings(object? settings)
     {

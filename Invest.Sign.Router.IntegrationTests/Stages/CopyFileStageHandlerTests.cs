@@ -29,7 +29,7 @@ public sealed class CopyFileStageHandlerTests : IDisposable
     {
         WriteSource("2026/contract.pdf", "content");
 
-        var outcome = await _handler.StartAsync(Stage("""{"file_ref":"2026/contract.pdf"}"""), default);
+        var outcome = await _handler.ExecuteAsync(Stage("""{"file_ref":"2026/contract.pdf"}"""), default);
 
         var done = Assert.IsType<StageOutcome.Done>(outcome);
         var copied = Path.Combine(_target, "manual", "doc-1_contract.pdf");
@@ -41,14 +41,14 @@ public sealed class CopyFileStageHandlerTests : IDisposable
     }
 
     [Fact]
-    public async Task Repeated_start_overwrites_with_the_same_result()
+    public async Task Repeated_call_overwrites_with_the_same_result()
     {
         WriteSource("contract.pdf", "v1");
         var stage = Stage("""{"file_ref":"contract.pdf"}""");
-        await _handler.StartAsync(stage, default);
+        await _handler.ExecuteAsync(stage, default);
         WriteSource("contract.pdf", "v2");
 
-        await _handler.StartAsync(stage, default);
+        await _handler.ExecuteAsync(stage, default);
 
         Assert.Equal("v2", await File.ReadAllTextAsync(Path.Combine(_target, "manual", "doc-1_contract.pdf")));
         Assert.Single(Directory.GetFiles(Path.Combine(_target, "manual")));
@@ -60,7 +60,7 @@ public sealed class CopyFileStageHandlerTests : IDisposable
         WriteSource("contract.pdf", "content");
         var stage = Stage("""{"file_ref":"contract.pdf"}""", new CopyFileStageSettings("manual", FileName: "{requestId}.pdf"));
 
-        await _handler.StartAsync(stage, default);
+        await _handler.ExecuteAsync(stage, default);
 
         Assert.True(File.Exists(Path.Combine(_target, "manual", "req-1.pdf")));
     }
@@ -68,7 +68,7 @@ public sealed class CopyFileStageHandlerTests : IDisposable
     [Fact]
     public async Task Missing_attribute_is_a_business_failure()
     {
-        var outcome = await _handler.StartAsync(Stage("{}"), default);
+        var outcome = await _handler.ExecuteAsync(Stage("{}"), default);
 
         Assert.Contains("file_ref", Assert.IsType<StageOutcome.Failed>(outcome).Reason);
     }
@@ -76,7 +76,7 @@ public sealed class CopyFileStageHandlerTests : IDisposable
     [Fact]
     public async Task Source_outside_root_is_a_business_failure()
     {
-        var outcome = await _handler.StartAsync(Stage("""{"file_ref":"../secret.txt"}"""), default);
+        var outcome = await _handler.ExecuteAsync(Stage("""{"file_ref":"../secret.txt"}"""), default);
 
         Assert.Contains("outside the share root", Assert.IsType<StageOutcome.Failed>(outcome).Reason);
     }
@@ -85,7 +85,7 @@ public sealed class CopyFileStageHandlerTests : IDisposable
     public async Task Missing_source_file_is_a_technical_error_and_leaves_no_files()
     {
         await Assert.ThrowsAsync<FileNotFoundException>(() =>
-            _handler.StartAsync(Stage("""{"file_ref":"absent.pdf"}"""), default));
+            _handler.ExecuteAsync(Stage("""{"file_ref":"absent.pdf"}"""), default));
 
         var folder = Path.Combine(_target, "manual");
         Assert.False(Directory.Exists(folder) && Directory.EnumerateFileSystemEntries(folder).Any());

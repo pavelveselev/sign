@@ -26,6 +26,9 @@ public sealed record RouteInstance
 
     public long? CurrentStageId { get; init; }
 
+    /// <summary>JSON-объект «ключ этапа → данные» по выполненным этапам; null, если данных нет.</summary>
+    public string? StageResults { get; init; }
+
     /// <summary>Число подряд идущих технических ошибок.</summary>
     public int Attempts { get; init; }
 

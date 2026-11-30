@@ -265,7 +265,7 @@ public sealed class SigningEngine
             case StageState.Pending:
                 await StartStageAsync(route, Activate(route, definition, stage), ct);
                 break;
-            case StageState.Requested:
+            case StageState.Waiting:
                 await CheckStageAsync(route, Activate(route, definition, stage), readAt, ct);
                 break;
             default:
@@ -316,7 +316,7 @@ public sealed class SigningEngine
 
     private async Task StartStageAsync(RouteInstance route, ActiveStage active, CancellationToken ct)
     {
-        var outcome = await active.Handler.StartAsync(active.Context, ct);
+        var outcome = await active.Handler.ExecuteAsync(active.Context, ct);
         if (outcome is not StageOutcome.Waiting waiting)
         {
             await ApplyFinalOutcomeAsync(route, active, outcome, ct);
@@ -324,6 +324,12 @@ public sealed class SigningEngine
         }
 
         var stage = active.Instance;
+        if (active.Definition.Timeout is not { } timeout)
+        {
+            throw new InvalidOperationException(
+                $"Stage '{stage.StageKey}' has no timeout and must not wait, but its handler returned Waiting.");
+        }
+
         await InTransactionAsync(async (uow, now) =>
         {
             // Сначала проверка аренды: потерянная аренда не должна дойти до записей обработчика.
@@ -332,19 +338,19 @@ public sealed class SigningEngine
                 ReplicaId, ct);
 
             await active.Handler.OnTransitionAsync(
-                new StageTransition(active.Context, StageState.Pending, StageState.Requested, outcome, null), uow, ct);
+                new StageTransition(active.Context, StageState.Pending, StageState.Waiting, outcome, null), uow, ct);
 
-            var deadline = now + active.Definition.Timeout;
+            var deadline = now + timeout;
             await uow.Store.UpdateStageAsync(
                 stage with
                 {
-                    State = StageState.Requested,
-                    RequestedAt = now,
+                    State = StageState.Waiting,
+                    StartedAt = now,
                     DeadlineAt = deadline,
                     Data = waiting.Data ?? stage.Data,
                 },
                 ct);
-            await AuditAsync(uow.Store, route.Id, stage.Id, AuditEventTypes.StageRequested, new
+            await AuditAsync(uow.Store, route.Id, stage.Id, AuditEventTypes.StageWaiting, new
             {
                 stageKey = stage.StageKey,
                 requestId = stage.RequestId,
@@ -358,7 +364,7 @@ public sealed class SigningEngine
     private async Task CheckStageAsync(
         RouteInstance route, ActiveStage active, DateTimeOffset checkedAt, CancellationToken ct)
     {
-        var outcome = await active.Handler.CheckAsync(active.Context, ct);
+        var outcome = await active.Handler.ExecuteAsync(active.Context, ct);
 
         // Результат проверяется до срока: результат, пришедший с опозданием, всё равно засчитывается.
         if (outcome is not StageOutcome.Waiting waiting)
@@ -369,7 +375,7 @@ public sealed class SigningEngine
 
         var stage = active.Instance;
         var deadline = stage.DeadlineAt
-            ?? throw new InvalidOperationException($"Requested stage instance {stage.Id} has no deadline.");
+            ?? throw new InvalidOperationException($"Waiting stage instance {stage.Id} has no deadline.");
 
         if (checkedAt < deadline)
         {
@@ -392,7 +398,7 @@ public sealed class SigningEngine
             stage, StageState.Expired, null,
             new { deadlineAt = deadline },
             beforeStageWrite: uow => active.Handler.OnTransitionAsync(
-                new StageTransition(active.Context, StageState.Requested, StageState.Expired, null, null), uow, ct),
+                new StageTransition(active.Context, StageState.Waiting, StageState.Expired, null, null), uow, ct),
             ct: ct);
     }
 
@@ -451,7 +457,14 @@ public sealed class SigningEngine
 
         await InTransactionAsync(async (uow, now) =>
         {
-            await uow.Store.UpdateAndReleaseAsync(route with { Attempts = 0, NextAttemptAt = now }, ReplicaId, ct);
+            await uow.Store.UpdateAndReleaseAsync(
+                route with
+                {
+                    Attempts = 0,
+                    NextAttemptAt = now,
+                    StageResults = AddResult(route.StageResults, stage.StageKey, done.Data ?? stage.Data),
+                },
+                ReplicaId, ct);
             if (artifact is not null)
             {
                 await uow.Store.SaveArtifactAsync(artifact, ct);
@@ -464,7 +477,7 @@ public sealed class SigningEngine
                 stage with
                 {
                     State = StageState.Done,
-                    RequestedAt = stage.RequestedAt ?? now,
+                    StartedAt = stage.StartedAt ?? now,
                     FinishedAt = now,
                     Data = done.Data ?? stage.Data,
                 },
@@ -603,8 +616,23 @@ public sealed class SigningEngine
                 $"Stage handler {stageDefinition.HandlerType.Name} is not registered.");
         var context = new StageContext(
             route.Id, stage.Id, stage.StageKey, stage.RequestId,
-            route.ToDocumentContext(), stageDefinition.Settings, stage.Data);
+            route.ToDocumentContext(), stageDefinition.Settings, stage.Data, ParseResults(route.StageResults));
         return new ActiveStage(stageDefinition, stage, handler, context);
+    }
+
+    private static Dictionary<string, string> ParseResults(string? json) =>
+        json is null ? [] : JsonSerializer.Deserialize<Dictionary<string, string>>(json) ?? [];
+
+    private static string? AddResult(string? json, string stageKey, string? data)
+    {
+        if (data is null)
+        {
+            return json;
+        }
+
+        var results = ParseResults(json);
+        results[stageKey] = data;
+        return JsonSerializer.Serialize(results);
     }
 
     private static void ValidateHandlers(RouteRegistry routes, IStageHandlerResolver handlers)

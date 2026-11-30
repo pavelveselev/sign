@@ -14,7 +14,7 @@ public static class RouterServiceCollectionExtensions
 {
     /// <summary>
     /// Регистрирует движок маршрутов и цикл тактов. Состояние документов, история статусов и подписи — в Postgres;
-    /// Oracle — только источник новых документов (вьюха входящих). По умолчанию подключён этап подписания через каталоги.
+    /// Oracle — только источник новых документов (вьюха входящих). По умолчанию подключены этапы подписания через каталоги.
     /// </summary>
     /// <param name="routes">Классы маршрутов, по одному на тип документа; по умолчанию — <see cref="DefaultRoutes.All"/>.</param>
     public static IServiceCollection AddSigningRouter(
@@ -54,7 +54,7 @@ public static class RouterServiceCollectionExtensions
 
         // Обработчики этапов регистрируются под своим конкретным типом: этап ссылается на него через RouteStage<T>.
         // Если маршрут ссылается на незарегистрированный обработчик, движок не создастся и хост не запустится.
-        services.AddFileSigningStage();
+        services.AddFileSigningStages();
         services.AddSingleton<IStageHandlerResolver>(sp => new ServiceProviderStageHandlerResolver(sp));
 
         services.AddSingleton(sp => new SigningEngine(
@@ -71,14 +71,16 @@ public static class RouterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Регистрирует <see cref="FileSigningStageHandler"/> для этапов <see cref="FileSigningStage"/>. Настройки — секция
+    /// Регистрирует обработчики этапов <see cref="SendToSigningStage"/> и <see cref="WaitSignedStage"/>. Настройки — секция
     /// <c>FileSigning</c>. Вызывается из <see cref="AddSigningRouter"/>.
     /// </summary>
-    private static IServiceCollection AddFileSigningStage(this IServiceCollection services)
+    private static IServiceCollection AddFileSigningStages(this IServiceCollection services)
     {
         services.AddValidatedOptions<FileSigningOptions>(FileSigningOptions.SectionName, o => o.Validate());
         services.AddSingleton(sp =>
-            new FileSigningStageHandler(sp.GetRequiredService<IOptions<FileSigningOptions>>().Value));
+            new SendToSigningStageHandler(sp.GetRequiredService<IOptions<FileSigningOptions>>().Value));
+        services.AddSingleton(sp =>
+            new WaitSignedStageHandler(sp.GetRequiredService<IOptions<FileSigningOptions>>().Value));
         return services;
     }
 
@@ -105,24 +107,28 @@ public static class RouterServiceCollectionExtensions
     }
 
     /// <summary>
-    /// Регистрирует <see cref="HttpStageHandler"/> для этапов <see cref="HttpStage"/>. Настройки — секция <c>HttpStage</c>.
+    /// Регистрирует обработчики этапов <see cref="HttpSubmitStage"/> и <see cref="HttpWaitStage"/>. Настройки — секция
+    /// <c>HttpStage</c>.
     /// </summary>
-    public static IServiceCollection AddHttpStage(this IServiceCollection services)
+    public static IServiceCollection AddHttpStages(this IServiceCollection services)
     {
         services.AddValidatedOptions<HttpStageOptions>(HttpStageOptions.SectionName, o => o.Validate());
-        services.AddSingleton(sp =>
+        services.AddKeyedSingleton(HttpStageOptions.SectionName, (sp, _) =>
         {
             var options = sp.GetRequiredService<IOptions<HttpStageOptions>>().Value;
 
-            // Один клиент на всё время жизни процесса; PooledConnectionLifetime периодически пересоздаёт соединения,
+            // Один клиент на оба обработчика и на всё время жизни процесса; PooledConnectionLifetime периодически пересоздаёт соединения,
             // чтобы изменения DNS подхватывались без IHttpClientFactory.
-            var client = new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
+            return new HttpClient(new SocketsHttpHandler { PooledConnectionLifetime = TimeSpan.FromMinutes(2) })
             {
                 BaseAddress = options.GetBaseUri(),
                 Timeout = options.Timeout,
             };
-            return new HttpStageHandler(client);
         });
+        services.AddSingleton(sp =>
+            new HttpSubmitStageHandler(sp.GetRequiredKeyedService<HttpClient>(HttpStageOptions.SectionName)));
+        services.AddSingleton(sp =>
+            new HttpWaitStageHandler(sp.GetRequiredKeyedService<HttpClient>(HttpStageOptions.SectionName)));
         return services;
     }
 

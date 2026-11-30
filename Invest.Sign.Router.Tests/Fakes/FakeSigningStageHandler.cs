@@ -7,18 +7,14 @@ namespace Invest.Sign.Router.Tests.Fakes;
 public sealed record FakeSigningSettings(string Signer);
 
 /// <summary>
-/// Типичный обработчик, работающий с внешней системой через запросы: запрос создаётся в транзакции перехода
-/// <c>PENDING → REQUESTED</c>, результат опрашивается в <see cref="CheckAsync"/>, по истечении срока запрос отменяется
+/// Этап ожидания, регистрирующий свой запрос во внешней системе в той же базе: запрос создаётся в транзакции перехода
+/// <c>PENDING → WAITING</c>, результат опрашивается в <see cref="ExecuteAsync"/>, по истечении срока запрос отменяется
 /// в транзакции перехода в <c>EXPIRED</c>. Внешнюю сторону эмулирует <see cref="InMemoryDatabase"/>, поэтому на нём
 /// проверяются аренда, откат записей обработчика, повторы и сроки движка.
 /// </summary>
 public sealed class FakeSigningStageHandler(InMemoryDatabase db) : IStageHandler
 {
-    /// <summary>Сам запрос создаётся в транзакции перехода <c>PENDING → REQUESTED</c>.</summary>
-    public Task<StageOutcome> StartAsync(StageContext stage, CancellationToken cancellationToken) =>
-        Task.FromResult<StageOutcome>(new StageOutcome.Waiting());
-
-    public async Task<StageOutcome> CheckAsync(StageContext stage, CancellationToken cancellationToken)
+    public async Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken)
     {
         SignRequestResult? result;
         await using (var uow = new FakeUnitOfWork(db))
@@ -28,7 +24,8 @@ public sealed class FakeSigningStageHandler(InMemoryDatabase db) : IStageHandler
 
         if (result is null)
         {
-            throw new InvalidOperationException($"Sign request '{stage.RequestId}' is not found.");
+            // Первый вызов: запрос появится в транзакции перехода в WAITING.
+            return new StageOutcome.Waiting();
         }
 
         return result.Status switch
@@ -51,7 +48,7 @@ public sealed class FakeSigningStageHandler(InMemoryDatabase db) : IStageHandler
         var uow = (FakeUnitOfWork)unitOfWork;
         return (transition.From, transition.To) switch
         {
-            (StageState.Pending, StageState.Requested) => uow.CreateRequestAsync(
+            (StageState.Pending, StageState.Waiting) => uow.CreateRequestAsync(
                 new SignRequest(stage.RequestId, stage.Document.ExternalDocId, stage.GetSettings<FakeSigningSettings>().Signer),
                 cancellationToken),
             (_, StageState.Expired) => uow.CancelRequestAsync(stage.RequestId, cancellationToken),

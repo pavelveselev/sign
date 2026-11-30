@@ -6,7 +6,7 @@ public sealed class EngineOptions
     /// <summary>Длительность аренды. Должна превышать самый долгий возможный шаг, иначе её может перехватить другая реплика.</summary>
     public TimeSpan LeaseDuration { get; set; } = TimeSpan.FromMinutes(5);
 
-    /// <summary>Как часто опрашивается результат этапа в состоянии REQUESTED.</summary>
+    /// <summary>Как часто опрашивается результат этапа в состоянии WAITING.</summary>
     public TimeSpan PollInterval { get; set; } = TimeSpan.FromMinutes(1);
 
     /// <summary>Максимум экземпляров маршрутов, обрабатываемых за такт.</summary>

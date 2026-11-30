@@ -18,9 +18,9 @@ public class StageHandlerTests
     private ScriptedStageHandler Handler => _h.Scripted;
 
     [Fact]
-    public async Task Done_on_start_completes_stage_in_one_step_and_moves_to_next_stage()
+    public async Task Done_on_first_call_completes_stage_in_one_step_and_moves_to_next_stage()
     {
-        Handler.OnStart = _ => new StageOutcome.Done(Data: "{\"target\":\"out/doc-1.pdf\"}");
+        Handler.OnExecute = _ => new StageOutcome.Done(Data: "{\"target\":\"out/doc-1.pdf\"}");
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);   // вход в "x"
         var x = Db.CurrentStage(id);
@@ -30,11 +30,10 @@ public class StageHandlerTests
         var done = Db.Stages[x.Id];
         Assert.Equal(StageState.Done, done.State);
         Assert.Equal("{\"target\":\"out/doc-1.pdf\"}", done.Data);
-        Assert.NotNull(done.RequestedAt);
+        Assert.NotNull(done.StartedAt);
         Assert.NotNull(done.FinishedAt);
-        Assert.Empty(Handler.Checks);
 
-        var context = Assert.Single(Handler.Starts);
+        var context = Assert.Single(Handler.Calls);
         Assert.Equal(x.RequestId, context.RequestId);
         Assert.Equal("x-settings", context.Settings);
         Assert.Equal("doc-1", context.Document.ExternalDocId);
@@ -49,33 +48,78 @@ public class StageHandlerTests
     [Fact]
     public async Task Waiting_stage_keeps_and_updates_its_data_until_done()
     {
-        Handler.OnStart = _ => new StageOutcome.Waiting("{\"id\":\"ext-1\"}");
+        Handler.OnExecute = _ => new StageOutcome.Waiting("{\"id\":\"ext-1\"}");
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         var x = await _h.EnterAndRequestNextStageAsync(id);
 
         Assert.Equal("{\"id\":\"ext-1\"}", x.Data);
-        Assert.Equal(x.RequestedAt + TimeSpan.FromHours(1), x.DeadlineAt);
-        Assert.Contains(Db.Audit, a => a.Entry.EventType == AuditEventTypes.StageRequested
+        Assert.Equal(x.StartedAt + TimeSpan.FromHours(1), x.DeadlineAt);
+        Assert.Contains(Db.Audit, a => a.Entry.EventType == AuditEventTypes.StageWaiting
             && a.Entry.Payload!.Contains("ScriptedStageHandler") && a.Entry.Payload.Contains("x-settings"));
 
-        Handler.OnCheck = _ => new StageOutcome.Waiting("{\"id\":\"ext-1\",\"progress\":50}");
+        Handler.OnExecute = _ => new StageOutcome.Waiting("{\"id\":\"ext-1\",\"progress\":50}");
         Db.Advance(TimeSpan.FromMinutes(1));
         await _h.StepAdvancedAsync(id);
 
-        Assert.Equal(StageState.Requested, Db.Stages[x.Id].State);
+        Assert.Equal(StageState.Waiting, Db.Stages[x.Id].State);
         Assert.Equal("{\"id\":\"ext-1\",\"progress\":50}", Db.Stages[x.Id].Data);
 
-        Handler.OnCheck = _ => new StageOutcome.Done();
+        Handler.OnExecute = _ => new StageOutcome.Done();
         Db.Advance(TimeSpan.FromMinutes(1));
         await _h.StepAdvancedAsync(id);
 
         Assert.Equal(StageState.Done, Db.Stages[x.Id].State);
         Assert.Equal("{\"id\":\"ext-1\",\"progress\":50}", Db.Stages[x.Id].Data);
-        Assert.Equal(2, Handler.Checks.Count);
-        Assert.Equal("{\"id\":\"ext-1\",\"progress\":50}", Handler.Checks[^1].Data);
+        Assert.Equal(3, Handler.Calls.Count);
+        Assert.Equal("{\"id\":\"ext-1\",\"progress\":50}", Handler.Calls[^1].Data);
         Assert.Equal(
-            [(StageState.Pending, StageState.Requested), (StageState.Requested, StageState.Done)],
+            [(StageState.Pending, StageState.Waiting), (StageState.Waiting, StageState.Done)],
             Handler.Transitions.Select(t => (t.From, t.To)));
+    }
+
+    [Fact]
+    public async Task Results_of_done_stages_are_available_to_every_later_stage()
+    {
+        _h.Registry = new RouteRegistry([new TestRoute("pipeline", new RouteVersion(
+            1,
+            new ScriptedStage("send", null, timeout: null),
+            new ScriptedStage("notify", null, timeout: null),
+            new ScriptedStage("wait", null, TimeSpan.FromHours(1), "send")))]);
+        Handler.OnExecute = s => s.StageKey switch
+        {
+            "send" => new StageOutcome.Done(Data: "ext-1"),
+            "notify" => new StageOutcome.Done(),
+            _ => new StageOutcome.Waiting(),
+        };
+        var id = await _h.StartDocumentAsync("doc-1", "pipeline");
+
+        for (var i = 0; i < 6; i++)
+        {
+            await _h.StepAdvancedAsync(id);
+        }
+
+        Assert.Equal(["send", "notify", "wait"], Handler.Calls.Select(c => c.StageKey));
+        Assert.Null(Handler.Calls[0].FindResult("send"));
+        Assert.Equal("ext-1", Handler.Calls[2].FindResult("send"));
+        Assert.Null(Handler.Calls[2].FindResult("notify"));
+        Assert.Null(Handler.Calls[2].Data);
+        Assert.Equal(StageState.Waiting, Db.CurrentStage(id).State);
+    }
+
+    [Fact]
+    public async Task Stage_without_timeout_must_not_wait()
+    {
+        _h.Registry = new RouteRegistry([new TestRoute("action", new RouteVersion(
+            1, new ScriptedStage("send", null, timeout: null)))]);
+        var id = await _h.StartDocumentAsync("doc-1", "action");
+        await _h.StepAdvancedAsync(id);
+
+        var result = await _h.StepAsync(id);
+
+        Assert.Equal(StepOutcome.TechnicalFailure, result.Outcome);
+        Assert.Contains("has no timeout and must not wait", result.Error!.Message);
+        Assert.Equal(StageState.Pending, Db.CurrentStage(id).State);
+        Assert.Empty(Handler.Transitions);
     }
 
     [Fact]
@@ -83,7 +127,7 @@ public class StageHandlerTests
     {
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         var x = await _h.EnterAndRequestNextStageAsync(id);
-        Handler.OnCheck = _ => new StageOutcome.Rejected("declined by service");
+        Handler.OnExecute = _ => new StageOutcome.Rejected("declined by service");
 
         await _h.StepAdvancedAsync(id);
 
@@ -96,9 +140,9 @@ public class StageHandlerTests
     }
 
     [Fact]
-    public async Task Failed_outcome_on_start_fails_route_with_stage_error()
+    public async Task Failed_outcome_on_first_call_fails_route_with_stage_error()
     {
-        Handler.OnStart = _ => new StageOutcome.Failed("HTTP 400: bad request");
+        Handler.OnExecute = _ => new StageOutcome.Failed("HTTP 400: bad request");
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
         var x = Db.CurrentStage(id);
@@ -117,7 +161,7 @@ public class StageHandlerTests
     {
         var content = "result"u8.ToArray();
         _h.Files.Files["out/x.pdf"] = content;
-        Handler.OnStart = _ => new StageOutcome.Done(
+        Handler.OnExecute = _ => new StageOutcome.Done(
             File: new StageFile("out/x.pdf", Convert.ToHexStringLower(SHA256.HashData(content)), content.Length));
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
@@ -133,7 +177,7 @@ public class StageHandlerTests
     public async Task Done_with_file_content_saves_artifact_without_reading_the_share()
     {
         var content = "signature"u8.ToArray();
-        Handler.OnStart = _ => new StageOutcome.Done(File: new StageFile("doc.pdf.sig", Content: content));
+        Handler.OnExecute = _ => new StageOutcome.Done(File: new StageFile("doc.pdf.sig", Content: content));
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
 
@@ -149,7 +193,7 @@ public class StageHandlerTests
     [Fact]
     public async Task Done_with_file_content_still_verifies_expected_hash()
     {
-        Handler.OnStart = _ => new StageOutcome.Done(
+        Handler.OnExecute = _ => new StageOutcome.Done(
             File: new StageFile("doc.pdf.sig", Hash: "00", Content: "signature"u8.ToArray()));
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
@@ -174,15 +218,15 @@ public class StageHandlerTests
         Assert.Equal(StageState.Expired, Db.Stages[x.Id].State);
         Assert.Equal(x.RequestId, Assert.Single(Handler.Cancels).RequestId);
         var transition = Handler.Transitions[^1];
-        Assert.Equal((StageState.Requested, StageState.Expired), (transition.From, transition.To));
+        Assert.Equal((StageState.Waiting, StageState.Expired), (transition.From, transition.To));
         Assert.Null(transition.Outcome);
     }
 
     [Fact]
-    public async Task Exception_from_start_is_retried_with_the_same_request_id()
+    public async Task Exception_from_handler_is_retried_with_the_same_request_id()
     {
         var calls = 0;
-        Handler.OnStart = _ => ++calls == 1 ? throw new IOException("share unavailable") : new StageOutcome.Done();
+        Handler.OnExecute = _ => ++calls == 1 ? throw new IOException("share unavailable") : new StageOutcome.Done();
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
         var x = Db.CurrentStage(id);
@@ -197,14 +241,14 @@ public class StageHandlerTests
         await _h.StepAdvancedAsync(id);
 
         Assert.Equal(StageState.Done, Db.Stages[x.Id].State);
-        Assert.All(Handler.Starts, s => Assert.Equal(x.RequestId, s.RequestId));
-        Assert.Equal(2, Handler.Starts.Count);
+        Assert.All(Handler.Calls, s => Assert.Equal(x.RequestId, s.RequestId));
+        Assert.Equal(2, Handler.Calls.Count);
     }
 
     [Fact]
     public async Task Exception_in_transition_rolls_back_the_step()
     {
-        Handler.OnStart = _ => new StageOutcome.Done(Data: "data");
+        Handler.OnExecute = _ => new StageOutcome.Done(Data: "data");
         Handler.OnTransition = _ => throw new InvalidOperationException("db write failed");
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
@@ -220,7 +264,7 @@ public class StageHandlerTests
     [Fact]
     public async Task Lost_lease_skips_transition_hook()
     {
-        Handler.OnStart = _ => new StageOutcome.Done();
+        Handler.OnExecute = _ => new StageOutcome.Done();
         var id = await _h.StartDocumentAsync("doc-1", "custom");
         await _h.StepAdvancedAsync(id);
         Db.BeforeOperation = op =>
@@ -234,19 +278,19 @@ public class StageHandlerTests
 
         Assert.Equal(StepOutcome.LeaseLost, (await _h.StepAsync(id)).Outcome);
 
-        Assert.Single(Handler.Starts);
+        Assert.Single(Handler.Calls);
         Assert.Empty(Handler.Transitions);
         Assert.Equal(StageState.Pending, Db.CurrentStage(id).State);
     }
 
     [Fact]
-    public async Task Stage_requested_audit_describes_handler_and_settings()
+    public async Task Stage_waiting_audit_describes_handler_and_settings()
     {
         var id = await _h.StartDocumentAsync("doc-1", "two-stage");
 
         await _h.EnterAndRequestNextStageAsync(id);
 
-        var requested = Db.Audit.Single(a => a.Entry.EventType == AuditEventTypes.StageRequested).Entry.Payload!;
+        var requested = Db.Audit.Single(a => a.Entry.EventType == AuditEventTypes.StageWaiting).Entry.Payload!;
         Assert.Contains("\"handler\":\"FakeSigningStageHandler\"", requested);
         Assert.Contains("\"signer\":\"alice\"", requested);
     }

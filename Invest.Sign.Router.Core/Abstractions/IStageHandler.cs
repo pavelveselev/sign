@@ -4,12 +4,14 @@ using Invest.Sign.Router.Core.Routing;
 namespace Invest.Sign.Router.Core.Abstractions;
 
 /// <summary>
-/// Действие этапа: что этап делает и как узнаёт результат. Этап выбирает обработчик в определении маршрута
-/// (<see cref="RouteStage{THandler}"/>); движок отвечает за аренды, переходы состояний, сроки, повторы и аудит.
+/// Действие этапа. Один этап делает одно: либо выполняет действие (скопировать файл, отправить запрос) и сразу
+/// завершается, либо ждёт внешнего события. «Отправить и дождаться» — это два этапа маршрута.
+/// Этап выбирает обработчик в определении маршрута (<see cref="RouteStage{THandler}"/>); движок отвечает за аренды,
+/// переходы состояний, сроки, повторы и аудит.
 /// </summary>
 /// <remarks>
 /// <para>
-/// <see cref="StartAsync"/>, <see cref="CheckAsync"/> и <see cref="CancelAsync"/> выполняются <b>вне</b> транзакции БД:
+/// <see cref="ExecuteAsync"/> и <see cref="CancelAsync"/> выполняются <b>вне</b> транзакции БД:
 /// в них можно копировать файлы и вызывать HTTP. Если процесс упадёт после побочного эффекта, но до фиксации перехода,
 /// шаг повторится, поэтому они обязаны быть идемпотентны по <see cref="StageContext.RequestId"/>.
 /// </para>
@@ -26,20 +28,19 @@ namespace Invest.Sign.Router.Core.Abstractions;
 public interface IStageHandler
 {
     /// <summary>
-    /// Запускает этап в состоянии <c>PENDING</c>. <see cref="StageOutcome.Waiting"/> переводит этап в <c>REQUESTED</c>
-    /// с опросом через <see cref="CheckAsync"/>; остальные исходы завершают этап сразу.
+    /// Выполняет этап. Этап-действие возвращает итоговый исход. Этап ожидания, пока событие не наступило, возвращает
+    /// <see cref="StageOutcome.Waiting"/>: этап остаётся в <c>WAITING</c>, и метод вызывается снова раз
+    /// в <c>Engine:PollInterval</c> до срока этапа. <see cref="StageOutcome.Waiting"/> допустим, только если у этапа
+    /// задан <see cref="RouteStage.Timeout"/>.
     /// </summary>
-    Task<StageOutcome> StartAsync(StageContext stage, CancellationToken cancellationToken);
-
-    /// <summary>Опрашивает этап в состоянии <c>REQUESTED</c>. Вызывается раз в <c>Engine:PollInterval</c> до срока этапа.</summary>
-    Task<StageOutcome> CheckAsync(StageContext stage, CancellationToken cancellationToken);
+    Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken);
 
     /// <summary>Вызывается, когда срок этапа истёк, перед переводом этапа в <c>EXPIRED</c>. Должен быть идемпотентен.</summary>
     Task CancelAsync(StageContext stage, CancellationToken cancellationToken) => Task.CompletedTask;
 
     /// <summary>
     /// Вызывается в транзакции каждого перехода этапа, который инициировал обработчик или срок этапа:
-    /// <c>PENDING → REQUESTED</c>, переход в <c>DONE</c>, <c>REJECTED</c>, <c>FAILED</c> или <c>EXPIRED</c>.
+    /// <c>PENDING → WAITING</c>, переход в <c>DONE</c>, <c>REJECTED</c>, <c>FAILED</c> или <c>EXPIRED</c>.
     /// Не вызывается при завершении маршрута по причинам самого движка (исчерпаны попытки, маршрут не найден).
     /// </summary>
     Task OnTransitionAsync(StageTransition transition, IUnitOfWork unitOfWork, CancellationToken cancellationToken) =>
@@ -92,6 +93,7 @@ public sealed class StageHandlerRegistry : IStageHandlerResolver
 /// <param name="Document">Документ: идентификатор, тип, атрибуты.</param>
 /// <param name="Settings">Настройки этапа из определения маршрута.</param>
 /// <param name="Data">Данные, которые обработчик вернул ранее (<c>SGN_STAGE_INSTANCE.data</c>); null до первого сохранения.</param>
+/// <param name="Results">Данные выполненных этапов документа по ключу этапа, см. <see cref="FindResult"/>.</param>
 public sealed record StageContext(
     long RouteId,
     long StageId,
@@ -99,8 +101,15 @@ public sealed record StageContext(
     string RequestId,
     DocumentContext Document,
     object? Settings,
-    string? Data)
+    string? Data,
+    IReadOnlyDictionary<string, string>? Results = null)
 {
+    /// <summary>
+    /// Данные (<see cref="StageOutcome.Done.Data"/>) ранее выполненного этапа; null, если этап был пропущен или данных
+    /// не оставил. Этап, от которого зависит обработчик, объявляется в <see cref="RouteStage.Inputs"/>.
+    /// </summary>
+    public string? FindResult(string stageKey) => Results?.GetValueOrDefault(stageKey);
+
     /// <summary>Настройки этапа ожидаемого типа.</summary>
     /// <exception cref="InvalidOperationException">Настройки отсутствуют или имеют другой тип.</exception>
     public T GetSettings<T>() where T : class =>
@@ -115,12 +124,15 @@ public abstract record StageOutcome
     {
     }
 
-    /// <summary>Этап ещё не завершён: перейти или остаться в <c>REQUESTED</c> и опросить позже.</summary>
+    /// <summary>Этап ещё не завершён: перейти или остаться в <c>WAITING</c> и опросить позже.</summary>
     /// <param name="Data">Новые данные обработчика; null оставляет сохранённые.</param>
     public sealed record Waiting(string? Data = null) : StageOutcome;
 
     /// <summary>Этап выполнен.</summary>
-    /// <param name="Data">Новые данные обработчика; null оставляет сохранённые.</param>
+    /// <param name="Data">
+    /// Новые данные обработчика; null оставляет сохранённые. Доступны следующим этапам через
+    /// <see cref="StageContext.FindResult"/>.
+    /// </param>
     /// <param name="File">Файл результата: движок сверит хеш и размер и сохранит его в <c>SGN_SIGNED_ARTIFACT</c>.</param>
     /// <param name="CompletedAt">Когда этап выполнен на внешней стороне, только для аудита.</param>
     public sealed record Done(string? Data = null, StageFile? File = null, DateTimeOffset? CompletedAt = null) : StageOutcome;
@@ -145,7 +157,7 @@ public sealed record StageFile(string FileRef, string? Hash = null, long? Size =
 
 /// <summary>Переход этапа, передаваемый в <see cref="IStageHandler.OnTransitionAsync"/>.</summary>
 /// <param name="Stage">Этап до перехода.</param>
-/// <param name="From">Состояние до перехода: <c>PENDING</c> или <c>REQUESTED</c>.</param>
+/// <param name="From">Состояние до перехода: <c>PENDING</c> или <c>WAITING</c>.</param>
 /// <param name="To">Состояние после перехода.</param>
 /// <param name="Outcome">Исход обработчика, вызвавший переход; null для истечения срока.</param>
 /// <param name="Reason">Причина, записываемая в этап.</param>

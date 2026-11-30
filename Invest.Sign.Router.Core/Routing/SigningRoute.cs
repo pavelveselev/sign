@@ -99,6 +99,7 @@ public abstract class SigningRoute
             errors.Add($"{prefix}: stage key '{key}' is used more than once.");
         }
 
+        var earlier = new HashSet<string>(StringComparer.Ordinal);
         foreach (var stage in version.Stages)
         {
             var stageErrors = new List<string>();
@@ -106,6 +107,14 @@ public abstract class SigningRoute
                 && stage.Timeout <= TimeSpan.Zero)
             {
                 stageErrors.Add($"stage '{stage.Key}': timeout must be positive, got {stage.Timeout}.");
+            }
+
+            stageErrors.AddRange(stage.Inputs
+                .Where(input => input is null || !earlier.Contains(input))
+                .Select(input => $"stage '{stage.Key}': input stage '{input}' must precede it in the route."));
+            if (stage.Key is not null)
+            {
+                earlier.Add(stage.Key);
             }
 
             errors.AddRange(stageErrors.Select(e => $"{prefix}: {e}"));
@@ -144,8 +153,17 @@ public abstract class RouteStage
     /// <summary>Ключ этапа, уникальный в пределах версии маршрута. Хранится в <c>stage_key</c>.</summary>
     public abstract string Key { get; }
 
-    /// <summary>Сколько этап может ждать результата (<c>REQUESTED</c>), отсчитывая с момента запуска.</summary>
-    public abstract TimeSpan Timeout { get; }
+    /// <summary>
+    /// Сколько этап может ждать события (<c>WAITING</c>), отсчитывая с момента запуска. Null — этап-действие,
+    /// который завершается сразу; обязателен для этапа ожидания.
+    /// </summary>
+    public virtual TimeSpan? Timeout => null;
+
+    /// <summary>
+    /// Ключи этапов, чьи результаты читает обработчик (<see cref="StageContext.FindResult"/>).
+    /// В версии маршрута они должны стоять раньше этого этапа; проверяется при запуске.
+    /// </summary>
+    public virtual IReadOnlyList<string> Inputs => [];
 
     /// <summary>Настройки, передаваемые обработчику в <see cref="StageContext.Settings"/>.</summary>
     public virtual object? Settings => null;

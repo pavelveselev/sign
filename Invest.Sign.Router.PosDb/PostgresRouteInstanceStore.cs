@@ -97,6 +97,7 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
                 .SetProperty(d => d.Status, status)
                 .SetProperty(d => d.StatusReason, route.StatusReason)
                 .SetProperty(d => d.CurrentStageId, route.CurrentStageId)
+                .SetProperty(d => d.StageResults, route.StageResults)
                 .SetProperty(d => d.Attempts, route.Attempts)
                 .SetProperty(d => d.NextAttemptAt, nextAttemptAt)
                 .SetProperty(d => d.LockedBy, (string?)null)
@@ -119,7 +120,7 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
             .SetProperty(d => d.StageKey, stage.StageKey)
             .SetProperty(d => d.StageState, Pending)
             .SetProperty(d => d.RequestId, stage.RequestId)
-            .SetProperty(d => d.StageRequestedAt, (DateTimeOffset?)null)
+            .SetProperty(d => d.StageStartedAt, (DateTimeOffset?)null)
             .SetProperty(d => d.StageDeadlineAt, (DateTimeOffset?)null)
             .SetProperty(d => d.StageFinishedAt, (DateTimeOffset?)null)
             .SetProperty(d => d.StageReason, (string?)null)
@@ -139,14 +140,14 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
     public async Task UpdateStageAsync(StageInstance stage, CancellationToken cancellationToken)
     {
         var state = stage.State.ToCode();
-        var requestedAt = Utc(stage.RequestedAt);
+        var startedAt = Utc(stage.StartedAt);
         var deadlineAt = Utc(stage.DeadlineAt);
         var finishedAt = Utc(stage.FinishedAt);
         var rows = await db.Documents
             .Where(d => d.CurrentStageId == stage.Id)
             .ExecuteUpdateAsync(s => s
                 .SetProperty(d => d.StageState, state)
-                .SetProperty(d => d.StageRequestedAt, requestedAt)
+                .SetProperty(d => d.StageStartedAt, startedAt)
                 .SetProperty(d => d.StageDeadlineAt, deadlineAt)
                 .SetProperty(d => d.StageFinishedAt, finishedAt)
                 .SetProperty(d => d.StageReason, stage.Reason)
@@ -227,6 +228,7 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
         Status = RouteStatusExtensions.ParseRouteStatus(d.Status),
         StatusReason = d.StatusReason,
         CurrentStageId = d.CurrentStageId,
+        StageResults = d.StageResults,
         Attempts = d.Attempts,
         NextAttemptAt = d.NextAttemptAt,
         LockedBy = d.LockedBy,
@@ -244,7 +246,7 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
                 StageKey = key,
                 State = StageStateExtensions.ParseStageState(state),
                 RequestId = requestId,
-                RequestedAt = d.StageRequestedAt,
+                StartedAt = d.StageStartedAt,
                 DeadlineAt = d.StageDeadlineAt,
                 FinishedAt = d.StageFinishedAt,
                 Reason = d.StageReason,

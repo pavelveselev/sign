@@ -30,7 +30,7 @@ public class EngineStoppingTests
 
         var step = Assert.Single(tick.Steps);
         Assert.Equal(StepOutcome.Advanced, step.Outcome);
-        Assert.Equal(StageState.Requested, _h.Db.CurrentStage(step.RouteId).State);
+        Assert.Equal(StageState.Waiting, _h.Db.CurrentStage(step.RouteId).State);
         Assert.False(handler.SawCancellation);
 
         var other = step.RouteId == first ? second : first;
@@ -57,11 +57,8 @@ public class EngineStoppingTests
     {
         public bool SawCancellation { get; private set; }
 
-        public Task<StageOutcome> StartAsync(StageContext stage, CancellationToken cancellationToken) =>
-            inner.StartAsync(stage, cancellationToken);
-
-        public Task<StageOutcome> CheckAsync(StageContext stage, CancellationToken cancellationToken) =>
-            inner.CheckAsync(stage, cancellationToken);
+        public Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken) =>
+            inner.ExecuteAsync(stage, cancellationToken);
 
         public async Task OnTransitionAsync(
             StageTransition transition, IUnitOfWork unitOfWork, CancellationToken cancellationToken)

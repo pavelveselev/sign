@@ -117,22 +117,30 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
     {
         public override string Code => "subscription";
 
-        public override IReadOnlyList<RouteVersion> Versions { get; } = [new(1, new ManualStage(), new AutoStage())];
+        public override IReadOnlyList<RouteVersion> Versions { get; } =
+            [new(1, new ManualStage(), new SubmitStage(), new WaitStage())];
 
         private sealed class ManualStage : CopyFileStage
         {
             public override string Key => "manual";
 
-            public override TimeSpan Timeout => TimeSpan.FromDays(1);
-
             protected override string TargetFolder => "manual";
         }
 
-        private sealed class AutoStage : HttpStage
+        private sealed class SubmitStage : HttpSubmitStage
         {
-            public override string Key => "auto";
+            public override string Key => "auto-submit";
 
-            public override TimeSpan Timeout => TimeSpan.FromMinutes(10);
+            protected override string Path => "subscriptions";
+        }
+
+        private sealed class WaitStage : HttpWaitStage
+        {
+            public override string Key => "auto-wait";
+
+            protected override string SubmitStageKey => "auto-submit";
+
+            public override TimeSpan? Timeout => TimeSpan.FromMinutes(10);
 
             protected override string Path => "subscriptions";
         }
@@ -144,7 +152,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
         using var host = BuildHost(
             new Dictionary<string, string?> { ["HttpStage:BaseAddress"] = "https://subscriptions.test/api" },
             routes: [Subscription],
-            configure: s => s.AddHttpStage());
+            configure: s => s.AddHttpStages());
 
         var error = Assert.ThrowsAny<Exception>(() => host.StartAsync().GetAwaiter().GetResult());
         Assert.Contains("stage 'manual': handler CopyFileStageHandler is not registered.", error.ToString());
@@ -153,7 +161,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
     [Fact]
     public void Host_with_stage_handler_but_without_its_configuration_fails_to_start()
     {
-        using var host = BuildHost(routes: [Subscription], configure: s => s.AddCopyFileStage().AddHttpStage());
+        using var host = BuildHost(routes: [Subscription], configure: s => s.AddCopyFileStage().AddHttpStages());
 
         var error = Assert.ThrowsAny<Exception>(() => host.StartAsync().GetAwaiter().GetResult());
         Assert.Contains("CopyFile: SourceRoot must be an absolute path", error.ToString());
@@ -170,7 +178,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
                 ["HttpStage:BaseAddress"] = "https://subscriptions.test/api",
             },
             routes: [Subscription],
-            configure: s => s.AddCopyFileStage().AddHttpStage());
+            configure: s => s.AddCopyFileStage().AddHttpStages());
 
         Assert.NotNull(host.Services.GetRequiredService<Core.Engine.SigningEngine>());
         Assert.NotNull(host.Services.GetRequiredService<DocumentStatusService>());

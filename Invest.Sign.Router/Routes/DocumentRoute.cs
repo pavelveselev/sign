@@ -18,14 +18,20 @@ public sealed class DocumentRoute : SigningRoute
 
     public override IReadOnlyList<RouteVersion> Versions { get; } =
     [
-        new(1, new SignStage()),
+        new(1, new SendStage(), new WaitStage()),
     ];
 
-    /// <summary>Подписание через каталоги; имя файла — атрибут <c>file_name</c>.</summary>
-    private sealed class SignStage : FileSigningStage
+    /// <summary>Передача файла на подписание; имя файла — атрибут <c>file_name</c>.</summary>
+    private sealed class SendStage : SendToSigningStage
     {
-        public override string Key => "sign";
+        public override string Key => "send-to-signing";
+    }
 
-        public override TimeSpan Timeout => TimeSpan.FromDays(7);
+    /// <summary>Ожидание подписанного файла и подписи.</summary>
+    private sealed class WaitStage : WaitSignedStage
+    {
+        public override string Key => "wait-signed";
+
+        public override TimeSpan? Timeout => TimeSpan.FromDays(7);
     }
 }

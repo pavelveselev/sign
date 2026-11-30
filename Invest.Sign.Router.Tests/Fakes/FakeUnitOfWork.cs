@@ -127,6 +127,7 @@ public sealed class FakeUnitOfWork(InMemoryDatabase db) : IUnitOfWork, IRouteIns
             Status = route.Status,
             StatusReason = route.StatusReason,
             CurrentStageId = route.CurrentStageId,
+            StageResults = route.StageResults,
             Attempts = route.Attempts,
             NextAttemptAt = route.NextAttemptAt,
             LockedBy = null,
@@ -164,7 +165,7 @@ public sealed class FakeUnitOfWork(InMemoryDatabase db) : IUnitOfWork, IRouteIns
         db.Stages[stage.Id] = previous with
         {
             State = stage.State,
-            RequestedAt = stage.RequestedAt,
+            StartedAt = stage.StartedAt,
             DeadlineAt = stage.DeadlineAt,
             FinishedAt = stage.FinishedAt,
             Reason = stage.Reason,

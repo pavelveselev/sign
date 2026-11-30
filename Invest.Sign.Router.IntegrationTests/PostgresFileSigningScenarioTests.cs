@@ -19,13 +19,18 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
     {
         public override string Code => "document";
 
-        public override IReadOnlyList<RouteVersion> Versions { get; } = [new(1, new SignStage())];
+        public override IReadOnlyList<RouteVersion> Versions { get; } = [new(1, new SendStage(), new WaitStage())];
 
-        private sealed class SignStage : FileSigningStage
+        private sealed class SendStage : SendToSigningStage
         {
-            public override string Key => "sign";
+            public override string Key => "send";
+        }
 
-            public override TimeSpan Timeout => TimeSpan.FromDays(1);
+        private sealed class WaitStage : WaitSignedStage
+        {
+            public override string Key => "wait";
+
+            public override TimeSpan? Timeout => TimeSpan.FromDays(1);
         }
     }
 
@@ -55,7 +60,7 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
             _factory,
             _incoming,
             new NoFiles(),
-            new StageHandlerRegistry(new FileSigningStageHandler(_dirs)),
+            new StageHandlerRegistry(new SendToSigningStageHandler(_dirs), new WaitSignedStageHandler(_dirs)),
             new RouteRegistry([new DocumentRoute()]),
             new EngineOptions(),
             "replica-a");
@@ -83,13 +88,18 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
         Assert.Equal(1, discovery.Created);
         var routeId = await db.ScalarAsync<long>("SELECT id FROM sign_document WHERE external_doc_id = 'doc-1'");
 
-        await StepAsync(routeId);   // вход в этап "sign"
-        await StepAsync(routeId);   // файл перемещён на подписание, этап ждёт
+        await StepAsync(routeId);   // вход в этап "send"
+        await StepAsync(routeId);   // файл перемещён на подписание, этап выполнен
         Assert.True(File.Exists(Path.Combine(_dirs.SigningDirectory, "doc.pdf")));
         Assert.False(File.Exists(Path.Combine(_dirs.SourceDirectory, "doc.pdf")));
 
+        Assert.Equal("DONE", await db.ScalarAsync<string>("SELECT stage_state FROM sign_document"));
+
+        await StepAsync(routeId);   // вход в этап "wait"
         await StepAsync(routeId);   // подписи ещё нет
-        Assert.Equal("REQUESTED", await db.ScalarAsync<string>("SELECT stage_state FROM sign_document"));
+        Assert.Equal("wait", await db.ScalarAsync<string>("SELECT stage_key FROM sign_document"));
+        Assert.Contains("doc.pdf", await db.ScalarAsync<string>("SELECT stage_results::json ->> 'send' FROM sign_document"));
+        Assert.Equal("WAITING", await db.ScalarAsync<string>("SELECT stage_state FROM sign_document"));
 
         // ПО подписания забирает файл и кладёт подписанный файл и подпись.
         var signature = "detached signature"u8.ToArray();
@@ -108,17 +118,19 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
 
         var history = await new DocumentStatusReader(_factory).GetAsync("doc-1", default);
         Assert.NotNull(history);
-        Assert.Equal(("COMPLETED", "sign", "DONE"), (history.Status, history.StageKey, history.StageState));
+        Assert.Equal(("COMPLETED", "wait", "DONE"), (history.Status, history.StageKey, history.StageState));
         Assert.Equal(
-            new (string, string, string?)[]
+            new (string, string, string?, string?)[]
             {
-                (AuditEventTypes.RouteCreated, "ACTIVE", null),
-                (AuditEventTypes.StageEntered, "ACTIVE", "PENDING"),
-                (AuditEventTypes.StageRequested, "ACTIVE", "REQUESTED"),
-                (AuditEventTypes.StageDone, "ACTIVE", "DONE"),
-                (AuditEventTypes.RouteFinished, "COMPLETED", "DONE"),
+                (AuditEventTypes.RouteCreated, "ACTIVE", null, null),
+                (AuditEventTypes.StageEntered, "ACTIVE", "send", "PENDING"),
+                (AuditEventTypes.StageDone, "ACTIVE", "send", "DONE"),
+                (AuditEventTypes.StageEntered, "ACTIVE", "wait", "PENDING"),
+                (AuditEventTypes.StageWaiting, "ACTIVE", "wait", "WAITING"),
+                (AuditEventTypes.StageDone, "ACTIVE", "wait", "DONE"),
+                (AuditEventTypes.RouteFinished, "COMPLETED", "wait", "DONE"),
             },
-            history.History.Select(h => (h.EventType, h.Status, h.StageState)));
+            history.History.Select(h => (h.EventType, h.Status, h.StageKey, h.StageState)));
     }
 
     [PostgresFact]

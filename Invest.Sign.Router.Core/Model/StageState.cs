@@ -1,13 +1,16 @@
 namespace Invest.Sign.Router.Core.Model;
 
-/// <summary>Состояние отдельного экземпляра этапа.</summary>
+/// <summary>
+/// Фаза жизненного цикла этапа. Набор закрыт и одинаков для всех этапов; какой именно этап выполняется,
+/// говорит <see cref="StageInstance.StageKey"/>. Новый вид этапа не требует нового значения.
+/// </summary>
 public enum StageState
 {
-    /// <summary>Вход в этап выполнен, запрос на подписание ещё не создан.</summary>
+    /// <summary>Вход в этап выполнен, обработчик ещё не отработал успешно.</summary>
     Pending,
 
-    /// <summary>Запрос на подписание создан, ожидается результат.</summary>
-    Requested,
+    /// <summary>Этап ожидания: обработчик вызван, событие ещё не наступило.</summary>
+    Waiting,
 
     Done,
     Rejected,
@@ -18,13 +21,13 @@ public enum StageState
 public static class StageStateExtensions
 {
     public static bool IsTerminal(this StageState state) =>
-        state is not (StageState.Pending or StageState.Requested);
+        state is not (StageState.Pending or StageState.Waiting);
 
     /// <summary>Значение, хранимое в <c>SGN_STAGE_INSTANCE.state</c>.</summary>
     public static string ToCode(this StageState state) => state switch
     {
         StageState.Pending => "PENDING",
-        StageState.Requested => "REQUESTED",
+        StageState.Waiting => "WAITING",
         StageState.Done => "DONE",
         StageState.Rejected => "REJECTED",
         StageState.Expired => "EXPIRED",
@@ -35,7 +38,7 @@ public static class StageStateExtensions
     public static StageState ParseStageState(string code) => code switch
     {
         "PENDING" => StageState.Pending,
-        "REQUESTED" => StageState.Requested,
+        "WAITING" => StageState.Waiting,
         "DONE" => StageState.Done,
         "REJECTED" => StageState.Rejected,
         "EXPIRED" => StageState.Expired,

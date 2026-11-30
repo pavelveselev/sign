@@ -45,7 +45,7 @@ public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbC
                 t.HasCheckConstraint("ck_sign_document_status",
                     "status IN ('ACTIVE', 'COMPLETED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'FAILED')");
                 t.HasCheckConstraint("ck_sign_document_stage_state",
-                    "stage_state IS NULL OR stage_state IN ('PENDING', 'REQUESTED', 'DONE', 'REJECTED', 'EXPIRED', 'FAILED')");
+                    "stage_state IS NULL OR stage_state IN ('PENDING', 'WAITING', 'DONE', 'REJECTED', 'EXPIRED', 'FAILED')");
                 t.HasCheckConstraint("ck_sign_document_stage",
                     "(current_stage_id IS NULL) = (stage_key IS NULL) AND (current_stage_id IS NULL) = (stage_state IS NULL)");
             });
@@ -68,11 +68,12 @@ public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbC
             e.Property(x => x.StageKey).HasColumnName("stage_key").HasMaxLength(100);
             e.Property(x => x.StageState).HasColumnName("stage_state").HasMaxLength(20);
             e.Property(x => x.RequestId).HasColumnName("request_id").HasMaxLength(64);
-            e.Property(x => x.StageRequestedAt).HasColumnName("stage_requested_at");
+            e.Property(x => x.StageStartedAt).HasColumnName("stage_started_at");
             e.Property(x => x.StageDeadlineAt).HasColumnName("stage_deadline_at");
             e.Property(x => x.StageFinishedAt).HasColumnName("stage_finished_at");
             e.Property(x => x.StageReason).HasColumnName("stage_reason").HasMaxLength(2000);
             e.Property(x => x.StageData).HasColumnName("stage_data");
+            e.Property(x => x.StageResults).HasColumnName("stage_results");
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql(DbNow);
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql(DbNow);
 

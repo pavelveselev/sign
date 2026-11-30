@@ -14,7 +14,8 @@ public sealed record StageInstance
     /// <summary>Идентификатор запроса на подписание, генерируемый сервисом. Уникален.</summary>
     public required string RequestId { get; init; }
 
-    public DateTimeOffset? RequestedAt { get; init; }
+    /// <summary>Когда этап начал ждать; для этапа, завершившегося сразу, — момент завершения.</summary>
+    public DateTimeOffset? StartedAt { get; init; }
 
     public DateTimeOffset? DeadlineAt { get; init; }
 

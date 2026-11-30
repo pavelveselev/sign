@@ -44,13 +44,13 @@ public sealed class DocumentEntity
 
     public string? StageKey { get; set; }
 
-    /// <summary><c>PENDING</c>, <c>REQUESTED</c>, <c>DONE</c>, <c>REJECTED</c>, <c>EXPIRED</c>, <c>FAILED</c>.</summary>
+    /// <summary><c>PENDING</c>, <c>WAITING</c>, <c>DONE</c>, <c>REJECTED</c>, <c>EXPIRED</c>, <c>FAILED</c>.</summary>
     public string? StageState { get; set; }
 
     /// <summary>Идентификатор запроса текущего этапа, генерирует сервис.</summary>
     public string? RequestId { get; set; }
 
-    public DateTimeOffset? StageRequestedAt { get; set; }
+    public DateTimeOffset? StageStartedAt { get; set; }
 
     public DateTimeOffset? StageDeadlineAt { get; set; }
 
@@ -60,6 +60,9 @@ public sealed class DocumentEntity
 
     /// <summary>Собственные данные обработчика текущего этапа.</summary>
     public string? StageData { get; set; }
+
+    /// <summary>JSON-объект «ключ этапа → данные» по выполненным этапам; их читают следующие этапы.</summary>
+    public string? StageResults { get; set; }
 
     public DateTimeOffset CreatedAt { get; set; }
 

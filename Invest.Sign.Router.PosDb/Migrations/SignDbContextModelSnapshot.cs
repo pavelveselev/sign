@@ -125,6 +125,10 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("stage_requested_at");
 
+                    b.Property<string>("StageResults")
+                        .HasColumnType("text")
+                        .HasColumnName("stage_results");
+
                     b.Property<string>("StageState")
                         .HasMaxLength(20)
                         .HasColumnType("character varying(20)")

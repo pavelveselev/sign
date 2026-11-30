@@ -10,7 +10,7 @@ public static class AuditEventTypes
 
     public const string StageSkipped = "STAGE_SKIPPED";
     public const string StageEntered = "STAGE_ENTERED";
-    public const string StageRequested = "STAGE_REQUESTED";
+    public const string StageWaiting = "STAGE_WAITING";
     public const string StageDone = "STAGE_DONE";
     public const string StageRejected = "STAGE_REJECTED";
     public const string StageExpired = "STAGE_EXPIRED";

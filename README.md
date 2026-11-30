@@ -13,9 +13,9 @@
 > из вьюхи `sign_incoming_document_v`. Путь документа:
 >
 > 1. Сервис опрашивает вьюху; для новой строки берёт имя файла из атрибута `file_name`.
-> 2. Перемещает файл из `FileSigning:SourceDirectory` в `FileSigning:SigningDirectory` (каталог для ПО подписания).
-> 3. Ждёт, пока файл и подпись `<имя>.sig` появятся в `FileSigning:SignedDirectory`.
-> 4. Перемещает оба в `FileSigning:FinalDirectory` и сохраняет подпись в `sign_signature`.
+> 2. Этап `send-to-signing`: перемещает файл из `FileSigning:SourceDirectory` в `FileSigning:SigningDirectory` (каталог для ПО подписания).
+> 3. Этап `wait-signed`: ждёт, пока файл и подпись `<имя>.sig` появятся в `FileSigning:SignedDirectory`.
+> 4. Он же перемещает оба в `FileSigning:FinalDirectory` и сохраняет подпись в `sign_signature`.
 >
 > Статус каждого документа — строка `sign_document`, каждое изменение статуса — строка `sign_document_status_history`.
 > История по идентификатору документа: `GET /api/documents/{docId}/status-history` (или
@@ -43,8 +43,8 @@
 
 1. Забирает новые документы из `sign_incoming_document_v` (до `DiscoveryBatchSize`) и создаёт для них экземпляры маршрутов.
    Маршрут выбирается по `doc_type`; документ неизвестного типа сразу получает статус `FAILED`.
-2. По очереди обрабатывает готовые экземпляры (до `BatchSize`): вход в этап, запуск этапа обработчиком, опрос
-   результата, сохранение подписи, переход к следующему этапу или завершение маршрута.
+2. По очереди обрабатывает готовые экземпляры (до `BatchSize`): вход в этап, выполнение этапа обработчиком
+   (для этапа ожидания — опрос), сохранение подписи, переход к следующему этапу или завершение маршрута.
 
 Бизнес-исходы (отказ, истечение срока, бизнес-ошибка обработчика, несовпадение файла, ошибка условия) — обычные переходы.
 Любое другое исключение считается технической ошибкой: шаг повторяется с экспоненциальной задержкой
@@ -52,10 +52,17 @@
 
 ### Статусы
 
+Статус документа — комбинация трёх столбцов:
+
+- `status` — итог по документу, закрытый enum;
+- `stage_key` — какой этап выполняется или был последним, **текст** из определения маршрута. Новый этап не требует
+  ни изменения enum, ни миграции;
+- `stage_state` — фаза этого этапа, закрытый enum, одинаковый для всех этапов.
+
 | Маршрут (`sign_document.status`) | Этап (`sign_document.stage_state`) |
 |---|---|
-| `ACTIVE` — в работе | `PENDING` — вход в этап выполнен, этап ещё не запущен |
-| `COMPLETED` — все этапы выполнены | `REQUESTED` — этап запущен, ожидается результат |
+| `ACTIVE` — в работе | `PENDING` — вход в этап выполнен, действие ещё не выполнено |
+| `COMPLETED` — все этапы выполнены | `WAITING` — этап ожидания: событие ещё не наступило |
 | `REJECTED` — отказ на этапе | `DONE` — выполнен |
 | `EXPIRED` — истёк срок этапа | `REJECTED` — отказ |
 | `CANCELLED` — отменён | `EXPIRED` — истёк срок; обработчик получил `CancelAsync` |
@@ -64,7 +71,7 @@
 ## Маршруты
 
 Маршрут описывается классом: **один класс на тип документа** (наследник `SigningRoute`), все версии маршрута — в нём,
-каждый этап — класс-наследник `RouteStage<THandler>` или готовой базы (`FileSigningStage`, `CopyFileStage`, `HttpStage`).
+каждый этап — класс-наследник `RouteStage<THandler>` или готовой базы.
 Этапы только последовательные; у этапа может быть условие входа по атрибутам документа (JSON из колонки `attributes`).
 
 ```csharp
@@ -74,30 +81,39 @@ public sealed class DocumentRoute : SigningRoute
 
     public override IReadOnlyList<RouteVersion> Versions { get; } =
     [
-        new(1, new SignStage()),
-        new(2, new SignStage(), new DirectorStage()),
+        new(1, new SendStage(), new WaitStage()),
+        new(2, new SendStage(), new WaitStage(), new NotifyStage()),
     ];
 
-    private sealed class SignStage : FileSigningStage
+    // Действие: завершается сразу, срок не нужен.
+    private sealed class SendStage : SendToSigningStage
     {
-        public override string Key => "sign";
-        public override TimeSpan Timeout => TimeSpan.FromDays(7);
+        public override string Key => "send-to-signing";
+    }
+
+    // Ожидание: срок обязателен.
+    private sealed class WaitStage : WaitSignedStage
+    {
+        public override string Key => "wait-signed";
+        public override TimeSpan? Timeout => TimeSpan.FromDays(7);
     }
 
     // Условие входа: этап выполняется, только если оно истинно.
-    private sealed class DirectorStage : FileSigningStage
+    private sealed class NotifyStage : CopyFileStage
     {
-        public override string Key => "director";
-        public override TimeSpan Timeout => TimeSpan.FromDays(5);
+        public override string Key => "notify";
+        protected override string TargetFolder => "large";
         public override Func<DocumentContext, bool>? Condition => doc => doc.GetDecimal("amount") > 10_000;
     }
 }
 ```
 
-- `Timeout` — сколько этап может ждать результата в `REQUESTED`, отсчитывается с момента запуска этапа.
+- `Timeout` — сколько этап ожидания может находиться в `WAITING`, отсчитывается с первого опроса. `null` (по умолчанию) —
+  этап-действие: если его обработчик вернёт `Waiting`, это техническая ошибка.
+- `Inputs` — ключи более ранних этапов, чьи результаты нужны этому этапу.
 - Экземпляр маршрута запоминает код и версию; новые документы получают наибольшую версию. **Не редактируйте версию,
   по которой могли быть запущены документы** — добавьте новую в `Versions` рядом со старой.
-- Маршрут проверяется при старте: уникальные версии и ключи этапов, хотя бы один этап, положительный срок, не больше
+- Маршрут проверяется при старте: уникальные версии и ключи этапов, хотя бы один этап, положительный срок, `Inputs` — только более ранние этапы, не больше
   одного класса на тип документа. Ошибка останавливает запуск.
 
 Пока реальные типы документов неизвестны, по умолчанию регистрируется
@@ -107,48 +123,64 @@ public sealed class DocumentRoute : SigningRoute
 ### Действия этапов
 
 Что делает этап, решает его обработчик ([`IStageHandler`](Invest.Sign.Router.Core/Abstractions/IStageHandler.cs)).
-`FileSigningStage` — подписание через каталоги (`FileSigningStageHandler`, подключён по умолчанию). Другие готовые
-этапы из `Infrastructure`:
+Один этап делает одно: либо действие, либо ожидание. Готовые этапы из `Infrastructure`:
+
+| Этап | Вид | Что делает |
+|---|---|---|
+| `SendToSigningStage` | действие | Перемещает файл в каталог на подписание (подключён по умолчанию) |
+| `WaitSignedStage` | ожидание | Ждёт файл и подпись, переносит в финальный каталог, сохраняет подпись (подключён по умолчанию) |
+| `CopyFileStage` | действие | Копирует файл в каталог |
+| `HttpSubmitStage` | действие | Отправляет запрос HTTP-сервису |
+| `HttpWaitStage` | ожидание | Опрашивает запрос, созданный `HttpSubmitStage`; по истечении срока отменяет |
 
 ```csharp
 sealed class ManualStage : CopyFileStage
 {
     public override string Key => "manual";
-    public override TimeSpan Timeout => TimeSpan.FromDays(1);
     protected override string TargetFolder => "manual";
 }
 
-sealed class AutoStage : HttpStage
+sealed class SubmitStage : HttpSubmitStage
 {
-    public override string Key => "auto";
-    public override TimeSpan Timeout => TimeSpan.FromMinutes(10);
+    public override string Key => "auto-submit";
     protected override string Path => "subscriptions";
+}
+
+sealed class WaitStage : HttpWaitStage
+{
+    public override string Key => "auto-wait";
+    public override TimeSpan? Timeout => TimeSpan.FromMinutes(10);
+    protected override string Path => "subscriptions";
+    protected override string SubmitStageKey => "auto-submit";
 }
 
 services.AddSigningRouter([new SubscriptionRoute()])
     .AddCopyFileStage()   // секция CopyFile
-    .AddHttpStage();      // секция HttpStage
+    .AddHttpStages();     // секция HttpStage
 ```
 
 - **`CopyFileStage`** копирует файл документа (путь — в атрибуте `file_ref` относительно `CopyFile:SourceRoot`) в каталог
   `CopyFile:TargetRoot/<TargetFolder>` под именем `{docId}_{fileName}` и сразу завершает этап. Запись идёт через временный
   файл с атомарным переименованием, поэтому повтор безопасен.
-- **`HttpStage`** отправляет `POST <Path>` с заголовком `Idempotency-Key: <request_id>` и телом
-  `{ requestId, docId, docType, stageKey, attributes }`, затем опрашивает `GET <Path>/<id>` и по истечении срока вызывает
+- **`HttpSubmitStage`** отправляет `POST <Path>` с заголовком `Idempotency-Key: <request_id>` и телом
+  `{ requestId, docId, docType, stageKey, attributes }`; ответы `PENDING` и `DONE` завершают этап. **`HttpWaitStage`** опрашивает
+  `GET <Path>/<id>` (ресурс должен быть доступен и после завершения запроса) и по истечении срока вызывает
   `DELETE <Path>/<id>`. Ответ: `{ "status": "DONE" | "PENDING" | "REJECTED" | "FAILED", "id", "reason" }`.
   408, 429 и 5xx повторяются, остальные 4xx завершают маршрут с `FAILED` / `STAGE_ERROR`.
 
 Свой обработчик подключается этапом `class MyStage : RouteStage<MyHandler>` (настройки — `Settings`) и регистрируется в DI под своим типом
 (`services.AddSingleton<MyHandler>()`). Как он устроен:
 
-1. `StartAsync` / `CheckAsync` / `CancelAsync` выполняются **вне** транзакции: в них копируют файлы и вызывают HTTP.
+1. `ExecuteAsync` / `CancelAsync` выполняются **вне** транзакции: в них копируют файлы и вызывают HTTP.
    Они обязаны быть идемпотентны по `RequestId`, потому что после сбоя шаг повторяется.
 2. `OnTransitionAsync` выполняется **внутри** транзакции шага, после проверки аренды. В нём пишут свои данные в БД,
    и они фиксируются вместе с переходом этапа.
-3. `StartAsync` и `CheckAsync` возвращают исход: `Waiting` (этап в `REQUESTED`, опрос позже), `Done`, `Rejected` или
-   `Failed`. Исключение считается технической ошибкой и повторяется.
-4. `Data` из исхода сохраняется в `sign_document.stage_data`, и обработчик получает её при следующих вызовах. Например,
-   там хранится идентификатор во внешней системе.
+3. `ExecuteAsync` возвращает исход: `Done`, `Rejected`, `Failed` или — только у этапа ожидания — `Waiting` (этап
+   в `WAITING`, вызов повторится через `Engine:PollInterval`). Исключение считается технической ошибкой и повторяется.
+4. `Data` из исхода сохраняется в `sign_document.stage_data`, и обработчик получает её при следующих вызовах того же этапа.
+   После `Done` она остаётся в `sign_document.stage_results` под ключом этапа, и следующие этапы читают её через
+   `StageContext.FindResult(stageKey)`. У каждого этапа свой `RequestId`, поэтому идентификатор во внешней системе
+   передаётся этапу ожидания именно так.
 
 Если маршрут ссылается на незарегистрированный обработчик или обработчик отклонил настройки этапа (`ValidateSettings`),
 хост не запустится. Любой вызов обработчика должен укладываться в `Engine:LeaseDuration`.
@@ -234,13 +266,13 @@ $env:SIGN_POSTGRES = "Host=...;Database=...;Username=...;Password=..."; dotnet e
 | `SignedFiles:Root`, `SignedFiles:ReadTimeout` | — | Только с `AddSignedFiles()`: корень общего ресурса для обработчиков, возвращающих ссылку на файл |
 | `CopyFile:SourceRoot`, `CopyFile:TargetRoot` | — | Только с `AddCopyFileStage()`: абсолютные корни исходных и целевых файлов |
 | `CopyFile:CopyTimeout` | `00:01:00` | Максимальное время копирования одного файла |
-| `HttpStage:BaseAddress` | — | Только с `AddHttpStage()`: адрес HTTP-сервиса этапов |
+| `HttpStage:BaseAddress` | — | Только с `AddHttpStages()`: адрес HTTP-сервиса этапов |
 | `HttpStage:Timeout` | `00:00:30` | Тайм-аут одного HTTP-запроса |
 | `Router:TickInterval` | `00:00:05` | Пауза между тактами, если такт не выбрал пачку целиком |
 | `Router:ShutdownTimeout` | `00:01:00` | Сколько ждать завершения текущего шага при остановке |
 | `Router:ReplicaName` | `POD_NAME` или имя машины | Основа идентификатора реплики; к ней добавляется случайный суффикс |
 | `Engine:LeaseDuration` | `00:05:00` | Длительность аренды; должна превышать самый долгий шаг |
-| `Engine:PollInterval` | `00:01:00` | Как часто опрашивается результат этапа в `REQUESTED` |
+| `Engine:PollInterval` | `00:01:00` | Как часто опрашивается результат этапа в `WAITING` |
 | `Engine:BatchSize` | `20` | Максимум экземпляров маршрутов за такт |
 | `Engine:DiscoveryBatchSize` | `100` | Максимум новых документов за такт |
 | `Engine:MaxAttempts` | `10` | Технических ошибок подряд до завершения маршрута |
@@ -275,7 +307,7 @@ dotnet user-secrets set "Postgres:ConnectionString" "Host=localhost;Database=sig
   "docType": "document",
   "status": "COMPLETED",
   "statusReason": null,
-  "stageKey": "sign",
+  "stageKey": "wait-signed",
   "stageState": "DONE",
   "createdAt": "2026-11-26T10:00:00.12+00:00",
   "updatedAt": "2026-11-26T10:05:12.34+00:00",
@@ -285,7 +317,7 @@ dotnet user-secrets set "Postgres:ConnectionString" "Host=localhost;Database=sig
       "payload": { "docId": "doc-1", "docType": "document", "routeCode": "document", "routeVersion": 1 },
       "actor": "router-0-1a2b3c4d" },
     { "at": "2026-11-26T10:05:12.34+00:00", "eventType": "ROUTE_FINISHED", "status": "COMPLETED",
-      "statusReason": null, "stageKey": "sign", "stageState": "DONE",
+      "statusReason": null, "stageKey": "wait-signed", "stageState": "DONE",
       "payload": { "status": "COMPLETED", "reason": null, "details": null },
       "actor": "router-0-1a2b3c4d" }
   ]

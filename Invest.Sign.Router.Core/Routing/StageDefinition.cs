@@ -10,7 +10,7 @@ public sealed class StageDefinition
         string key,
         Type handlerType,
         object? settings,
-        TimeSpan timeout,
+        TimeSpan? timeout,
         Func<DocumentContext, bool>? condition)
     {
         Key = key;
@@ -30,10 +30,10 @@ public sealed class StageDefinition
     public object? Settings { get; }
 
     /// <summary>
-    /// Сколько этап может находиться в <c>REQUESTED</c>, отсчитывая с момента запуска.
-    /// Не используется, если обработчик завершает этап сразу.
+    /// Сколько этап может находиться в <c>WAITING</c>, отсчитывая с момента запуска.
+    /// Null — этап-действие: ждать ему нельзя.
     /// </summary>
-    public TimeSpan Timeout { get; }
+    public TimeSpan? Timeout { get; }
 
     /// <summary>Условие входа; null означает, что этап применяется всегда.</summary>
     public Func<DocumentContext, bool>? Condition { get; }

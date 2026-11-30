@@ -91,14 +91,14 @@ public sealed class EngineHarness
         Assert.True(result.Outcome == StepOutcome.Advanced, $"Expected Advanced, got {result.Outcome}: {result.Error}");
     }
 
-    /// <summary>Входит в следующий этап и создаёт его запрос на подписание. Возвращает этап в состоянии REQUESTED.</summary>
+    /// <summary>Входит в следующий этап и создаёт его запрос на подписание. Возвращает этап в состоянии WAITING.</summary>
     public async Task<StageInstance> EnterAndRequestNextStageAsync(long routeId)
     {
         await StepAdvancedAsync(routeId);
         Assert.Equal(StageState.Pending, Db.CurrentStage(routeId).State);
         await StepAdvancedAsync(routeId);
         var stage = Db.CurrentStage(routeId);
-        Assert.Equal(StageState.Requested, stage.State);
+        Assert.Equal(StageState.Waiting, stage.State);
         return stage;
     }
 }

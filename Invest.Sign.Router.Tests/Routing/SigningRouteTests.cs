@@ -102,6 +102,25 @@ public class SigningRouteTests
         Assert.Contains(ex.Errors, e => e.Contains("timeout must be positive"));
     }
 
+    [Fact]
+    public void Rejects_input_stage_that_does_not_precede_the_stage()
+    {
+        var ex = Assert.Throws<RouteDefinitionException>(() => new TestRoute("contract", new RouteVersion(
+            1, new ScriptedStage("wait", null, Hour, "send"), new ScriptedStage("send", null, null))).Build());
+
+        Assert.Equal("v1: stage 'wait': input stage 'send' must precede it in the route.", Assert.Single(ex.Errors));
+    }
+
+    [Fact]
+    public void Action_stage_needs_no_timeout()
+    {
+        var route = Assert.Single(new TestRoute("contract", new RouteVersion(
+            1, new ScriptedStage("send", null, null), new ScriptedStage("wait", null, Hour, "send"))).Build());
+
+        Assert.Null(route.Stages[0].Timeout);
+        Assert.Equal(Hour, route.Stages[1].Timeout);
+    }
+
     [Theory]
     [InlineData("")]
     [InlineData(" ")]
@@ -172,7 +191,7 @@ public class SigningRouteTests
     {
         public override string Key => "legal";
 
-        public override TimeSpan Timeout => TimeSpan.FromDays(3);
+        public override TimeSpan? Timeout => TimeSpan.FromDays(3);
 
         public override object? Settings => new FakeSigningSettings("legal");
     }
@@ -181,7 +200,7 @@ public class SigningRouteTests
     {
         public override string Key => "director";
 
-        public override TimeSpan Timeout => TimeSpan.FromDays(5);
+        public override TimeSpan? Timeout => TimeSpan.FromDays(5);
 
         public override object? Settings => new FakeSigningSettings("director");
 
@@ -192,6 +211,6 @@ public class SigningRouteTests
     {
         public override string Key => "seal";
 
-        public override TimeSpan Timeout => TimeSpan.Zero;
+        public override TimeSpan? Timeout => TimeSpan.Zero;
     }
 }

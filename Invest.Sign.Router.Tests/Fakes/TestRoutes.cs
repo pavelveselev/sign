@@ -18,7 +18,7 @@ public sealed class SigningStage(
 {
     public override string Key => key;
 
-    public override TimeSpan Timeout => timeout;
+    public override TimeSpan? Timeout => timeout;
 
     public override object? Settings => new FakeSigningSettings(signer);
 
@@ -26,11 +26,15 @@ public sealed class SigningStage(
 }
 
 /// <summary>Этап, который выполняет <see cref="ScriptedStageHandler"/>.</summary>
-public sealed class ScriptedStage(string key, object? settings, TimeSpan timeout) : RouteStage<ScriptedStageHandler>
+public sealed class ScriptedStage(
+    string key, object? settings, TimeSpan? timeout, params IReadOnlyList<string> inputs)
+    : RouteStage<ScriptedStageHandler>
 {
     public override string Key => key;
 
-    public override TimeSpan Timeout => timeout;
+    public override TimeSpan? Timeout => timeout;
 
     public override object? Settings => settings;
+
+    public override IReadOnlyList<string> Inputs => inputs;
 }

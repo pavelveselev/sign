@@ -62,7 +62,7 @@ public class EngineScenarioTests
 
         await _h.Engine.TickAsync(CancellationToken.None);              // запрос "a"
         var a = Db.CurrentStage(id);
-        Assert.Equal(StageState.Requested, a.State);
+        Assert.Equal(StageState.Waiting, a.State);
         Assert.Equal(Db.Now + _h.Options.PollInterval, Db.Routes[id].NextAttemptAt);
 
         tick = await _h.Engine.TickAsync(CancellationToken.None);       // ещё не время
@@ -178,7 +178,7 @@ public class EngineScenarioTests
     {
         var id = await _h.StartDocumentAsync("doc-1", "two-stage");
         var a = await _h.EnterAndRequestNextStageAsync(id);
-        Assert.Equal(a.RequestedAt + TimeSpan.FromDays(1), a.DeadlineAt);
+        Assert.Equal(a.StartedAt + TimeSpan.FromDays(1), a.DeadlineAt);
 
         Db.Advance(TimeSpan.FromDays(1));
         await _h.StepAdvancedAsync(id);
@@ -199,7 +199,7 @@ public class EngineScenarioTests
         Db.Advance(TimeSpan.FromHours(20));
         await _h.StepAdvancedAsync(id);
 
-        Assert.Equal(StageState.Requested, Db.Stages[a.Id].State);
+        Assert.Equal(StageState.Waiting, Db.Stages[a.Id].State);
         Assert.Equal(a.DeadlineAt, Db.Routes[id].NextAttemptAt);
         Assert.False(Db.SignRequests[a.RequestId].Cancelled);
     }
@@ -334,7 +334,7 @@ public class EngineScenarioTests
         Assert.Equal(StepOutcome.LeaseLost, (await _h.StepAsync(id)).Outcome);
 
         Assert.Empty(Db.Artifacts);
-        Assert.Equal(StageState.Requested, Db.Stages[a.Id].State);
+        Assert.Equal(StageState.Waiting, Db.Stages[a.Id].State);
     }
 
     [Fact]
@@ -370,7 +370,7 @@ public class EngineScenarioTests
 
         await _h.StepAdvancedAsync(id);
 
-        Assert.Equal(StageState.Requested, Db.Stages[stage.Id].State);
+        Assert.Equal(StageState.Waiting, Db.Stages[stage.Id].State);
         Assert.Equal(2, Db.CreateRequestCalls.Count);
         Assert.All(Db.CreateRequestCalls, c => Assert.Equal(stage.RequestId, c.RequestId));
         Assert.Equal(stage.RequestId, Assert.Single(Db.SignRequests).Key);
@@ -430,7 +430,7 @@ public class EngineScenarioTests
 
         Assert.Equal(StepOutcome.TechnicalFailure, failed.Outcome);
         Assert.IsType<FileNotFoundException>(failed.Error);
-        Assert.Equal(StageState.Requested, Db.Stages[a.Id].State);
+        Assert.Equal(StageState.Waiting, Db.Stages[a.Id].State);
         Assert.Equal(1, Db.Routes[id].Attempts);
 
         _h.Files.Files["out/a.pdf"] = content;
@@ -494,9 +494,9 @@ public class EngineScenarioTests
         Assert.Equal(
             [
                 AuditEventTypes.RouteCreated,
-                AuditEventTypes.StageEntered, AuditEventTypes.StageRequested, AuditEventTypes.StageDone,
+                AuditEventTypes.StageEntered, AuditEventTypes.StageWaiting, AuditEventTypes.StageDone,
                 AuditEventTypes.StageSkipped,
-                AuditEventTypes.StageEntered, AuditEventTypes.StageRequested, AuditEventTypes.StageDone,
+                AuditEventTypes.StageEntered, AuditEventTypes.StageWaiting, AuditEventTypes.StageDone,
                 AuditEventTypes.RouteFinished,
             ],
             Db.AuditTypes(id));
@@ -505,7 +505,7 @@ public class EngineScenarioTests
         Assert.All(entries, e => Assert.Equal(ReplicaA, e.Actor));
         Assert.All(entries, e => JsonDocument.Parse(e.Payload!).Dispose());
         Assert.All(
-            entries.Where(e => e.EventType is AuditEventTypes.StageEntered or AuditEventTypes.StageRequested or AuditEventTypes.StageDone),
+            entries.Where(e => e.EventType is AuditEventTypes.StageEntered or AuditEventTypes.StageWaiting or AuditEventTypes.StageDone),
             e => Assert.NotNull(e.StageInstanceId));
         Assert.Contains("\"COMPLETED\"", entries[^1].Payload);
     }
