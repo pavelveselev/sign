@@ -37,7 +37,9 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
 
     public async Task<long?> TryCreateRouteAsync(NewRouteInstance route, CancellationToken cancellationToken)
     {
-        var ids = await db.Database.SqlQuery<long>($"""
+        // FormattableString, а не string: EF Core передаёт каждое {…} параметром (@p0, @p1, …),
+        // значения не попадают в текст SQL. Не заменять на string и SqlQueryRaw.
+        FormattableString sql = $"""
             INSERT INTO sign_document (
                 external_doc_id, doc_type, attributes, content_hash, source_created_at,
                 route_code, route_version, status, status_reason, attempts, next_attempt_at)
@@ -47,7 +49,8 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
                 {Utc(route.NextAttemptAt)})
             ON CONFLICT (external_doc_id) DO NOTHING
             RETURNING id AS "Value"
-            """).ToListAsync(cancellationToken);
+            """;
+        var ids = await db.Database.SqlQuery<long>(sql).ToListAsync(cancellationToken);
 
         return ids.Count == 0 ? null : ids[0];
     }
