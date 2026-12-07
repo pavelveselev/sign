@@ -16,7 +16,9 @@ public sealed class PostgresUnitOfWorkFactory : IUnitOfWorkFactory, IDocumentDbC
         options.EnsureValid();
         _dataSource = NpgsqlDataSource.Create(options.ConnectionString);
         _options = new DbContextOptionsBuilder<SignDbContext>()
-            .UseNpgsql(_dataSource, o => o.CommandTimeout(options.CommandTimeoutSeconds))
+            .UseNpgsql(_dataSource, o => o
+                .CommandTimeout(options.CommandTimeoutSeconds)
+                .MigrationsHistoryTable(SignDbContext.MigrationsHistoryTable, SignDbContext.Schema))
             .Options;
     }
 

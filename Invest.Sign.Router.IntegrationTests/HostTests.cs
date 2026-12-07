@@ -65,12 +65,12 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
 
             var status = await WaitForAsync(async () =>
             {
-                var value = await pg.ScalarAsync<string>("SELECT status FROM sign_document WHERE external_doc_id = 'doc-1'");
+                var value = await pg.ScalarAsync<string>("SELECT status FROM doc_sign.sign_document WHERE external_doc_id = 'doc-1'");
                 return value == "COMPLETED" ? value : null;
             });
             Assert.Equal("COMPLETED", status);
             Assert.True(File.Exists(Path.Combine(Dir("final"), "doc-1.pdf")));
-            Assert.Equal("signature"u8.ToArray(), await pg.ScalarAsync<byte[]>("SELECT content FROM sign_signature"));
+            Assert.Equal("signature"u8.ToArray(), await pg.ScalarAsync<byte[]>("SELECT content FROM doc_sign.sign_signature"));
 
             var history = await host.Services.GetRequiredService<DocumentStatusService>().GetStatusHistoryAsync("doc-1");
             Assert.NotNull(history);

@@ -12,14 +12,15 @@ using Npgsql.EntityFrameworkCore.PostgreSQL.Metadata;
 namespace Invest.Sign.Router.PosDb.Migrations
 {
     [DbContext(typeof(SignDbContext))]
-    [Migration("20261130083609_AddStageResults")]
-    partial class AddStageResults
+    [Migration("20261207022036_InitialCreate")]
+    partial class InitialCreate
     {
         /// <inheritdoc />
         protected override void BuildTargetModel(ModelBuilder modelBuilder)
         {
 #pragma warning disable 612, 618
             modelBuilder
+                .HasDefaultSchema("doc_sign")
                 .HasAnnotation("ProductVersion", "10.0.10")
                 .HasAnnotation("Relational:MaxIdentifierLength", 63);
 
@@ -124,13 +125,13 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .HasColumnType("character varying(2000)")
                         .HasColumnName("stage_reason");
 
-                    b.Property<DateTimeOffset?>("StageRequestedAt")
-                        .HasColumnType("timestamp with time zone")
-                        .HasColumnName("stage_requested_at");
-
                     b.Property<string>("StageResults")
                         .HasColumnType("text")
                         .HasColumnName("stage_results");
+
+                    b.Property<DateTimeOffset?>("StageStartedAt")
+                        .HasColumnType("timestamp with time zone")
+                        .HasColumnName("stage_started_at");
 
                     b.Property<string>("StageState")
                         .HasMaxLength(20)
@@ -174,11 +175,11 @@ namespace Invest.Sign.Router.PosDb.Migrations
                     b.HasIndex("Status", "NextAttemptAt")
                         .HasDatabaseName("ix_sign_document_status_next_attempt");
 
-                    b.ToTable("sign_document", null, t =>
+                    b.ToTable("sign_document", "doc_sign", t =>
                         {
                             t.HasCheckConstraint("ck_sign_document_stage", "(current_stage_id IS NULL) = (stage_key IS NULL) AND (current_stage_id IS NULL) = (stage_state IS NULL)");
 
-                            t.HasCheckConstraint("ck_sign_document_stage_state", "stage_state IS NULL OR stage_state IN ('PENDING', 'REQUESTED', 'DONE', 'REJECTED', 'EXPIRED', 'FAILED')");
+                            t.HasCheckConstraint("ck_sign_document_stage_state", "stage_state IS NULL OR stage_state IN ('PENDING', 'WAITING', 'DONE', 'REJECTED', 'EXPIRED', 'FAILED')");
 
                             t.HasCheckConstraint("ck_sign_document_status", "status IN ('ACTIVE', 'COMPLETED', 'REJECTED', 'EXPIRED', 'CANCELLED', 'FAILED')");
                         });
@@ -249,7 +250,7 @@ namespace Invest.Sign.Router.PosDb.Migrations
                     b.HasIndex("DocumentId", "Id")
                         .HasDatabaseName("ix_sign_document_status_history_document");
 
-                    b.ToTable("sign_document_status_history", (string)null);
+                    b.ToTable("sign_document_status_history", "doc_sign");
                 });
 
             modelBuilder.Entity("Invest.Sign.Router.PosDb.SignatureEntity", b =>
@@ -312,7 +313,7 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_sign_signature_stage");
 
-                    b.ToTable("sign_signature", (string)null);
+                    b.ToTable("sign_signature", "doc_sign");
                 });
 
             modelBuilder.Entity("Invest.Sign.Router.PosDb.DocumentStatusHistoryEntity", b =>

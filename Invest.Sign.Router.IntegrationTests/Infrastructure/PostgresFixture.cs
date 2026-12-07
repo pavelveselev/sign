@@ -49,7 +49,7 @@ public sealed class PostgresFixture : IAsyncLifetime
 
     /// <summary>Удаляет все строки из таблиц сервиса.</summary>
     public Task ResetAsync() =>
-        ExecuteAsync("TRUNCATE sign_signature, sign_document_status_history, sign_document RESTART IDENTITY");
+        ExecuteAsync("TRUNCATE doc_sign.sign_signature, doc_sign.sign_document_status_history, doc_sign.sign_document RESTART IDENTITY");
 
     public async Task ExecuteAsync(string sql)
     {

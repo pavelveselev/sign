@@ -18,6 +18,7 @@ internal sealed class DesignTimeSignDbContextFactory : IDesignTimeDbContextFacto
     public SignDbContext CreateDbContext(string[] args)
     {
         var connectionString = Environment.GetEnvironmentVariable("SIGN_POSTGRES") ?? "Host=localhost;Database=sign";
-        return new SignDbContext(new DbContextOptionsBuilder<SignDbContext>().UseNpgsql(connectionString).Options);
+        return new SignDbContext(new DbContextOptionsBuilder<SignDbContext>().UseNpgsql(connectionString,
+            o => o.MigrationsHistoryTable(SignDbContext.MigrationsHistoryTable, SignDbContext.Schema)).Options);
     }
 }

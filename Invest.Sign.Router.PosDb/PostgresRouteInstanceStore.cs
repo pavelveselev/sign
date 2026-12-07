@@ -39,8 +39,9 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
     {
         // FormattableString, а не string: EF Core передаёт каждое {…} параметром (@p0, @p1, …),
         // значения не попадают в текст SQL. Не заменять на string и SqlQueryRaw.
+        // Поэтому и схема (SignDbContext.Schema) записана литералом: {…} стал бы параметром.
         FormattableString sql = $"""
-            INSERT INTO sign_document (
+            INSERT INTO doc_sign.sign_document (
                 external_doc_id, doc_type, attributes, content_hash, source_created_at,
                 route_code, route_version, status, status_reason, attempts, next_attempt_at)
             VALUES (
@@ -119,7 +120,7 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
         // Этап занимает место предыдущего в строке документа; предыдущий остаётся в истории.
         var document = db.Documents.Where(d => d.Id == stage.RouteInstanceId);
         var rows = await document.ExecuteUpdateAsync(s => s
-            .SetProperty(d => d.CurrentStageId, d => SignDbContext.NextVal(SignDbContext.StageIdSequence))
+            .SetProperty(d => d.CurrentStageId, d => SignDbContext.NextVal(SignDbContext.QualifiedStageIdSequence))
             .SetProperty(d => d.StageKey, stage.StageKey)
             .SetProperty(d => d.StageState, Pending)
             .SetProperty(d => d.RequestId, stage.RequestId)

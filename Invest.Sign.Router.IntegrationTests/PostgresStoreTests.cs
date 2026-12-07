@@ -44,7 +44,7 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
         Assert.NotNull(first);
         Assert.Null(second);
         Assert.NotNull(third);
-        Assert.Equal(2L, await db.ScalarAsync<long>("SELECT COUNT(*) FROM sign_document"));
+        Assert.Equal(2L, await db.ScalarAsync<long>("SELECT COUNT(*) FROM doc_sign.sign_document"));
     }
 
     [PostgresFact]
@@ -102,7 +102,7 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
         var change = Assert.Single(history.History);
         Assert.Equal(("STAGE_ENTERED", "ACTIVE", "sign", "PENDING", "replica-a"),
             (change.EventType, change.Status, change.StageKey, change.StageState, change.Actor));
-        Assert.Equal(3L, await db.ScalarAsync<long>("SELECT size_bytes FROM sign_signature"));
+        Assert.Equal(3L, await db.ScalarAsync<long>("SELECT size_bytes FROM doc_sign.sign_signature"));
         Assert.Null(await new DocumentStatusReader(_factory).GetAsync("missing", default));
     }
 

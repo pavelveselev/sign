@@ -86,20 +86,20 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
 
         var discovery = await _engine.DiscoverAsync(default);
         Assert.Equal(1, discovery.Created);
-        var routeId = await db.ScalarAsync<long>("SELECT id FROM sign_document WHERE external_doc_id = 'doc-1'");
+        var routeId = await db.ScalarAsync<long>("SELECT id FROM doc_sign.sign_document WHERE external_doc_id = 'doc-1'");
 
         await StepAsync(routeId);   // вход в этап "send"
         await StepAsync(routeId);   // файл перемещён на подписание, этап выполнен
         Assert.True(File.Exists(Path.Combine(_dirs.SigningDirectory, "doc.pdf")));
         Assert.False(File.Exists(Path.Combine(_dirs.SourceDirectory, "doc.pdf")));
 
-        Assert.Equal("DONE", await db.ScalarAsync<string>("SELECT stage_state FROM sign_document"));
+        Assert.Equal("DONE", await db.ScalarAsync<string>("SELECT stage_state FROM doc_sign.sign_document"));
 
         await StepAsync(routeId);   // вход в этап "wait"
         await StepAsync(routeId);   // подписи ещё нет
-        Assert.Equal("wait", await db.ScalarAsync<string>("SELECT stage_key FROM sign_document"));
-        Assert.Contains("doc.pdf", await db.ScalarAsync<string>("SELECT stage_results::json ->> 'send' FROM sign_document"));
-        Assert.Equal("WAITING", await db.ScalarAsync<string>("SELECT stage_state FROM sign_document"));
+        Assert.Equal("wait", await db.ScalarAsync<string>("SELECT stage_key FROM doc_sign.sign_document"));
+        Assert.Contains("doc.pdf", await db.ScalarAsync<string>("SELECT stage_results::json ->> 'send' FROM doc_sign.sign_document"));
+        Assert.Equal("WAITING", await db.ScalarAsync<string>("SELECT stage_state FROM doc_sign.sign_document"));
 
         // ПО подписания забирает файл и кладёт подписанный файл и подпись.
         var signature = "detached signature"u8.ToArray();
@@ -112,9 +112,9 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
 
         Assert.True(File.Exists(Path.Combine(_dirs.FinalDirectory, "doc.pdf")));
         Assert.True(File.Exists(Path.Combine(_dirs.FinalDirectory, "doc.pdf.sig")));
-        Assert.Equal(signature, await db.ScalarAsync<byte[]>("SELECT content FROM sign_signature"));
+        Assert.Equal(signature, await db.ScalarAsync<byte[]>("SELECT content FROM doc_sign.sign_signature"));
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(signature)),
-            await db.ScalarAsync<string>("SELECT sha256 FROM sign_signature"));
+            await db.ScalarAsync<string>("SELECT sha256 FROM doc_sign.sign_signature"));
 
         var history = await new DocumentStatusReader(_factory).GetAsync("doc-1", default);
         Assert.NotNull(history);

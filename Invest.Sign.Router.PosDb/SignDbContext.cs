@@ -8,8 +8,20 @@ namespace Invest.Sign.Router.PosDb;
 /// </summary>
 public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbContext(options)
 {
+    /// <summary>
+    /// Схема всех объектов сервиса. В сыром SQL и в <c>nextval</c> имена пишутся с ней явно:
+    /// Postgres ищет неуточнённые имена по <c>search_path</c>, а там этой схемы нет.
+    /// </summary>
+    public const string Schema = "doc_sign";
+
+    /// <summary>Таблица истории миграций EF; лежит в <see cref="Schema"/>, как и остальные объекты.</summary>
+    public const string MigrationsHistoryTable = "__EFMigrationsHistory";
+
     /// <summary>Последовательность идентификаторов этапов: этап живёт в строке документа, но его id уникален глобально.</summary>
     public const string StageIdSequence = "sign_stage_id_seq";
+
+    /// <summary><see cref="StageIdSequence"/> со схемой — аргумент <see cref="NextVal"/>.</summary>
+    public const string QualifiedStageIdSequence = Schema + "." + StageIdSequence;
 
     /// <summary>Время базы. <c>clock_timestamp()</c>, а не <c>now()</c>: последнее — время начала транзакции.</summary>
     internal const string DbNow = "clock_timestamp()";
@@ -33,6 +45,8 @@ public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbC
 
     protected override void OnModelCreating(ModelBuilder modelBuilder)
     {
+        modelBuilder.HasDefaultSchema(Schema);
+
         modelBuilder.HasSequence<long>(StageIdSequence);
 
         modelBuilder.HasDbFunction(() => ClockTimestamp()).HasName("clock_timestamp").IsBuiltIn();
