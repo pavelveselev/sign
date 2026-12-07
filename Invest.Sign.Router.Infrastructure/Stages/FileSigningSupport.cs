@@ -5,7 +5,11 @@ using Invest.Sign.Router.Core.Model;
 namespace Invest.Sign.Router.Infrastructure.Stages;
 
 /// <summary>Настройки этапов подписания через каталоги.</summary>
-/// <param name="FileNameAttribute">Атрибут документа с именем файла (только имя, без каталогов).</param>
+/// <param name="FileNameAttribute">
+/// Атрибут документа с файлом: либо только имя (файл ищется в <see cref="FileSigningOptions.SourceDirectory"/>), либо
+/// полный путь, например <c>\\share\path\doc.pdf</c> (файл берётся по этому пути). В каталогах подписания файл лежит
+/// под своим именем.
+/// </param>
 public sealed record FileSigningStageSettings(string FileNameAttribute = "file_name");
 
 /// <summary>Общее для этапов подписания через каталоги: имя файла документа, тайм-аут операций, проверка настроек.</summary>
@@ -28,17 +32,48 @@ internal static class FileSigningSupport
         _ => [$"expected {nameof(FileSigningStageSettings)}, got {settings?.GetType().Name ?? "null"}"],
     };
 
-    /// <summary>Имя файла из атрибута документа: только имя, без каталогов и относительных сегментов.</summary>
-    public static bool TryGetFileName(StageContext stage, out string fileName, out StageOutcome failure)
+    /// <summary>
+    /// Файл документа из атрибута: <paramref name="fileName"/> — имя файла без каталогов (под ним файл лежит в каталогах
+    /// подписания), <paramref name="sourcePath"/> — полный путь из атрибута или <c>null</c>, если в атрибуте только имя
+    /// и файл надо искать в <see cref="FileSigningOptions.SourceDirectory"/>. Относительный путь с каталогами — ошибка.
+    /// </summary>
+    public static bool TryGetFile(
+        StageContext stage, out string fileName, out string? sourcePath, out StageOutcome failure)
+    {
+        sourcePath = null;
+        if (!TryGetFileName(stage, out fileName, out var value, out failure))
+        {
+            return false;
+        }
+
+        if (value == fileName)
+        {
+            return true;
+        }
+
+        if (!Path.IsPathFullyQualified(value))
+        {
+            failure = new StageOutcome.Failed(
+                $"Document file name '{value}' must be a plain file name or an absolute path to a file.");
+            return false;
+        }
+
+        sourcePath = Path.GetFullPath(value);
+        return true;
+    }
+
+    private static bool TryGetFileName(
+        StageContext stage, out string fileName, out string value, out StageOutcome failure)
     {
         var settings = stage.GetSettings<FileSigningStageSettings>();
         fileName = "";
+        value = "";
         failure = null!;
 
-        string? value;
+        string? raw;
         try
         {
-            value = stage.Document.GetString(settings.FileNameAttribute);
+            raw = stage.Document.GetString(settings.FileNameAttribute);
         }
         catch (DocumentAttributeException ex)
         {
@@ -46,17 +81,20 @@ internal static class FileSigningSupport
             return false;
         }
 
-        if (string.IsNullOrWhiteSpace(value)
-            || value is "." or ".."
-            || value.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
-            || value.Contains('/') || value.Contains('\\')
-            || Path.GetFileName(value) != value)
+        // Во вьюхе имя может лежать с полным путём (\\share\path\doc.pdf). Разделители обоих видов — независимо от ОС,
+        // на которой запущен сервис.
+        var name = raw?[(raw.LastIndexOfAny(['/', '\\']) + 1)..];
+        if (string.IsNullOrWhiteSpace(name)
+            || name is "." or ".."
+            || name.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0
+            || Path.GetFileName(name) != name)
         {
-            failure = new StageOutcome.Failed($"Document file name '{value}' must be a plain file name.");
+            failure = new StageOutcome.Failed($"Document file name '{raw}' must be a file name or a path to a file.");
             return false;
         }
 
-        fileName = value;
+        fileName = name;
+        value = raw!;
         return true;
     }
 

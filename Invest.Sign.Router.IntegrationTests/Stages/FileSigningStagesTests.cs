@@ -59,9 +59,47 @@ public sealed class FileSigningStagesTests : IDisposable
         await Assert.ThrowsAsync<FileNotFoundException>(() => _send.ExecuteAsync(Stage(), default));
     }
 
+    [Fact]
+    public async Task Send_takes_file_by_full_path_from_attribute()
+    {
+        var elsewhere = Path.Combine(_base, "elsewhere");
+        Write(elsewhere, "doc.pdf", "content");
+        Write(_options.SourceDirectory, "doc.pdf", "other");
+        var attributes = System.Text.Json.JsonSerializer.Serialize(new { file_name = Path.Combine(elsewhere, "doc.pdf") });
+
+        var done = Assert.IsType<StageOutcome.Done>(await _send.ExecuteAsync(Stage(attributes), default));
+
+        Assert.Equal("""{"fileName":"doc.pdf"}""", done.Data);
+        Assert.False(File.Exists(Path.Combine(elsewhere, "doc.pdf")));
+        Assert.True(File.Exists(Path.Combine(_options.SourceDirectory, "doc.pdf")));
+        Assert.Equal("content", await File.ReadAllTextAsync(Path.Combine(_options.SigningDirectory, "doc.pdf")));
+    }
+
+    [Fact]
+    public async Task Send_with_missing_file_at_full_path_is_a_technical_error()
+    {
+        Write(_options.SourceDirectory, "doc.pdf", "content");
+        var attributes = System.Text.Json.JsonSerializer.Serialize(
+            new { file_name = Path.Combine(_base, "elsewhere", "doc.pdf") });
+
+        await Assert.ThrowsAsync<FileNotFoundException>(() => _send.ExecuteAsync(Stage(attributes), default));
+    }
+
+    [Fact]
+    public async Task Wait_with_full_path_uses_the_file_name()
+    {
+        Write(_options.SignedDirectory, "doc.pdf", "signed");
+        Write(_options.SignedDirectory, "doc.pdf.sig", "signature");
+        var attributes = System.Text.Json.JsonSerializer.Serialize(new { file_name = Path.Combine(_base, "x", "doc.pdf") });
+
+        Assert.IsType<StageOutcome.Done>(await _wait.ExecuteAsync(Stage(attributes), default));
+        Assert.True(File.Exists(Path.Combine(_options.FinalDirectory, "doc.pdf")));
+    }
+
     [Theory]
     [InlineData("""{"file_name":"../doc.pdf"}""")]
     [InlineData("""{"file_name":"sub/doc.pdf"}""")]
+    [InlineData("""{"file_name":"\\\\my.share.com\\path\\"}""")]
     [InlineData("""{"file_name":".."}""")]
     [InlineData("""{"other":"doc.pdf"}""")]
     public async Task Invalid_or_missing_file_name_fails_the_stage(string attributes)

@@ -48,7 +48,7 @@ public sealed class WaitSignedStageHandler : IStageHandler
 
     public async Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken)
     {
-        if (!FileSigningSupport.TryGetFileName(stage, out var fileName, out var failure))
+        if (!FileSigningSupport.TryGetFile(stage, out var fileName, out _, out var failure))
         {
             return failure;
         }

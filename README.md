@@ -12,7 +12,7 @@
 > (проект `Invest.Sign.Router.PosDb`, EF Core code first). Oracle используется **только** для чтения новых документов
 > из вьюхи `sign_incoming_document_v`. Путь документа:
 >
-> 1. Сервис опрашивает вьюху; для новой строки берёт имя файла из атрибута `file_name`.
+> 1. Сервис опрашивает вьюху; для новой строки берёт имя файла из атрибута `file_name` (полный путь, например `\\share\path\doc.pdf`, — файл берётся по нему; только имя — файл ищется в `FileSigning:SourceDirectory`).
 > 2. Этап `send-to-signing`: перемещает файл из `FileSigning:SourceDirectory` в `FileSigning:SigningDirectory` (каталог для ПО подписания).
 > 3. Этап `wait-signed`: ждёт, пока файл и подпись `<имя>.sig` появятся в `FileSigning:SignedDirectory`.
 > 4. Он же перемещает оба в `FileSigning:FinalDirectory` и сохраняет подпись в `sign_signature`.

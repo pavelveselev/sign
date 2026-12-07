@@ -16,8 +16,8 @@ public abstract class SendToSigningStage : RouteStage<SendToSigningStageHandler>
 }
 
 /// <summary>
-/// Перемещает файл документа из <see cref="FileSigningOptions.SourceDirectory"/> в
-/// <see cref="FileSigningOptions.SigningDirectory"/>.
+/// Перемещает файл документа в <see cref="FileSigningOptions.SigningDirectory"/>: по полному пути из атрибута или,
+/// если в атрибуте только имя, из <see cref="FileSigningOptions.SourceDirectory"/>.
 /// </summary>
 /// <remarks>
 /// Идемпотентен: если файл уже на подписании, подписан или перенесён в финальный каталог, этап просто завершается.
@@ -44,7 +44,7 @@ public sealed class SendToSigningStageHandler : IStageHandler
 
     public async Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken)
     {
-        if (!FileSigningSupport.TryGetFileName(stage, out var fileName, out var failure))
+        if (!FileSigningSupport.TryGetFile(stage, out var fileName, out var sourcePath, out var failure))
         {
             return failure;
         }
@@ -60,10 +60,14 @@ public sealed class SendToSigningStageHandler : IStageHandler
                 return;
             }
 
-            var source = Path.Combine(_source, fileName);
+            var source = sourcePath ?? Path.Combine(_source, fileName);
             if (!File.Exists(source))
             {
-                throw new FileNotFoundException($"Document file '{fileName}' is not found in the source directory.", source);
+                throw new FileNotFoundException(
+                    sourcePath is null
+                        ? $"Document file '{fileName}' is not found in the source directory."
+                        : $"Document file '{sourcePath}' is not found.",
+                    source);
             }
 
             Directory.CreateDirectory(_signing);
