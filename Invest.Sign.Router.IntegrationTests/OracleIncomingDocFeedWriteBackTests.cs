@@ -1,13 +1,17 @@
 using Invest.Sign.Router.Core.Abstractions;
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Model;
 using Invest.Sign.Router.IntegrationTests.Infrastructure;
 using Invest.Sign.Router.OracleDb;
 
 namespace Invest.Sign.Router.IntegrationTests;
 
-/// <summary>Запись статуса и подписи в Oracle процедурой вьюхи на реальном Oracle (процедуры заглушки — db/stub).</summary>
+/// <summary>
+/// Запись статуса и подписи в Oracle процедурой вьюхи (<see cref="OracleIncomingDocFeed.ExecuteAsync"/>) на реальном
+/// Oracle (процедуры заглушки — db/stub).
+/// </summary>
 [Collection(OracleCollection.Name)]
-public sealed class OracleWriteBackStageHandlerTests(OracleFixture db) : IAsyncLifetime
+public sealed class OracleIncomingDocFeedWriteBackTests(OracleFixture db) : IAsyncLifetime
 {
     private readonly FakeSignatures _signatures = new();
 
@@ -19,11 +23,11 @@ public sealed class OracleWriteBackStageHandlerTests(OracleFixture db) : IAsyncL
     public async Task Writes_status_and_signature_and_repeats_idempotently()
     {
         _signatures.Add(1, "wait", new StoredSignature("wait", @"\\share\signed\42.pdf.sig", [1, 2, 3], "abc123"));
-        var handler = new OracleWriteBackStageHandler(db.Options, _signatures);
-        var stage = Stage("sign_contract_set_signed", "contract", "42");
+        var feed = new Feed(db.Options, _signatures, "sign_contract_v", "sign_contract_set_signed");
+        var stage = Stage("contract", "42");
 
-        var first = Assert.IsType<StageOutcome.Done>(await handler.ExecuteAsync(stage, default));
-        Assert.IsType<StageOutcome.Done>(await handler.ExecuteAsync(stage, default));   // повтор шага после сбоя
+        var first = Assert.IsType<StageOutcome.Done>(await feed.ExecuteAsync(stage, default));
+        Assert.IsType<StageOutcome.Done>(await feed.ExecuteAsync(stage, default));   // повтор шага после сбоя
 
         var row = Assert.Single(await db.QueryExternalAsync<ResultRow>(
             "SELECT doc_type, doc_id, source, status, signature, signature_name, signature_sha256, request_id, calls FROM stub_signature_result"));
@@ -37,10 +41,9 @@ public sealed class OracleWriteBackStageHandlerTests(OracleFixture db) : IAsyncL
     [OracleFact]
     public async Task Missing_signature_fails_the_stage_without_calling_the_procedure()
     {
-        var handler = new OracleWriteBackStageHandler(db.Options, _signatures);
+        var feed = new Feed(db.Options, _signatures, "sign_incoming_document_v", "sign_document_set_signed");
 
-        var failed = Assert.IsType<StageOutcome.Failed>(
-            await handler.ExecuteAsync(Stage("sign_document_set_signed", "document", "doc-1"), default));
+        var failed = Assert.IsType<StageOutcome.Failed>(await feed.ExecuteAsync(Stage("document", "doc-1"), default));
 
         Assert.Contains("Stage 'wait' stored no signature for document document/doc-1", failed.Reason);
         Assert.Empty(await db.QueryExternalAsync<ResultRow>("SELECT doc_id FROM stub_signature_result"));
@@ -50,24 +53,22 @@ public sealed class OracleWriteBackStageHandlerTests(OracleFixture db) : IAsyncL
     public async Task Unknown_procedure_is_a_technical_error()
     {
         _signatures.Add(1, "wait", new StoredSignature("wait", "doc.pdf.sig", [1], "abc"));
-        var handler = new OracleWriteBackStageHandler(db.Options, _signatures);
+        var feed = new Feed(db.Options, _signatures, "sign_incoming_document_v", "no_such_procedure");
 
-        await Assert.ThrowsAnyAsync<Exception>(
-            () => handler.ExecuteAsync(Stage("no_such_procedure", "document", "doc-1"), default));
+        await Assert.ThrowsAnyAsync<Exception>(() => feed.ExecuteAsync(Stage("document", "doc-1"), default));
     }
 
     [Theory]
-    [InlineData("sign_document_set_signed", null)]
-    [InlineData("pkg.sign_document_set_signed", null)]
-    [InlineData("a.b.c", "must be 'name' or 'package.name'")]
-    [InlineData("proc; DROP TABLE x", "must be 'name' or 'package.name'")]
-    [InlineData("", "must be 'name' or 'package.name'")]
-    public void Validates_procedure_name(string procedure, string? error)
+    [InlineData("wait", "SIGNED", null)]
+    [InlineData("", "SIGNED", "signature stage must not be empty")]
+    [InlineData("wait", " ", "status must not be empty")]
+    public void Validates_stage_settings(string signatureStage, string status, string? error)
     {
-        var handler = new OracleWriteBackStageHandler(
-            new OracleOptions { ConnectionString = "Data Source=unused", ExternalSchema = "SGN_EXT" }, _signatures);
+        var feed = new Feed(
+            new OracleOptions { ConnectionString = "Data Source=unused", ExternalSchema = "SGN_EXT" },
+            _signatures, "sign_document_v", "sign_document_set_signed");
 
-        var errors = handler.ValidateSettings(new OracleWriteBackStageSettings(procedure, "wait"));
+        var errors = feed.ValidateSettings(new FeedWriteBackSettings(signatureStage, status));
 
         if (error is null)
         {
@@ -75,15 +76,25 @@ public sealed class OracleWriteBackStageHandlerTests(OracleFixture db) : IAsyncL
         }
         else
         {
-            Assert.Contains(errors, e => e.Contains(error));
+            Assert.Contains(error, errors);
         }
+
+        Assert.Contains("expected FeedWriteBackSettings", Assert.Single(feed.ValidateSettings("other")));
     }
 
-    private static StageContext Stage(string procedure, string docType, string docId) =>
+    private static StageContext Stage(string docType, string docId) =>
         new(1, 2, "write-back", "req-1",
             new DocumentContext(docId, docType, null, null, "doc.pdf"),
-            new OracleWriteBackStageSettings(procedure, "wait"),
+            new FeedWriteBackSettings("wait"),
             null);
+
+    private sealed class Feed(OracleOptions options, IStoredSignatures signatures, string view, string procedure)
+        : OracleIncomingDocFeed(options, signatures)
+    {
+        protected override string View => view;
+
+        protected override string Procedure => procedure;
+    }
 
     private sealed class FakeSignatures : IStoredSignatures
     {

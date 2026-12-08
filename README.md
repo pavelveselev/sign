@@ -10,7 +10,9 @@
 
 > **Текущая схема (подписание через каталоги).** Состояние процесса подписания хранится в **Postgres**
 > (проект `Invest.Sign.Router.PosDb`, EF Core code first). Oracle — источник новых документов
-> (вьюхи входящих документов) и получатель результата (процедуры записи): у каждого маршрута (типа документа) своя вьюха `SourceView`, одну вьюху могут
+> (вьюхи входящих документов) и получатель результата (процедуры записи). Каждую вьюху описывает небольшой класс ленты
+> (`IIncomingDocFeed`, для Oracle — наследник `OracleIncomingDocFeed`): он читает вьюху и вызывает её процедуру
+> простановки статуса. Маршрут (тип документа) указывает свою ленту типом — `SigningRoute<TDocFeed>`; одну вьюху могут
 > читать несколько маршрутов. Путь документа:
 >
 > 1. Сервис опрашивает вьюхи; для новой строки берёт имя файла из колонки `file_name` (полный путь, например `\\share\path\doc.pdf`, — файл берётся по нему; только имя — файл ищется в `FileSigning:SourceDirectory`).
@@ -73,23 +75,53 @@
 
 ## Маршруты
 
-Маршрут описывается классом: **один класс на тип документа** (наследник `SigningRoute`), все версии маршрута — в нём,
-каждый этап — класс-наследник `RouteStage<THandler>` или готовой базы.
+Маршрут описывается классом: **один класс на тип документа** (наследник `SigningRoute<TDocFeed>`, где `TDocFeed` —
+лента вьюхи, откуда берутся документы этого типа), все версии маршрута — в нём, каждый этап — класс-наследник
+`RouteStage<THandler>` или готовой базы.
 Этапы только последовательные; у этапа может быть условие входа по атрибутам документа. Атрибуты — JSON-объект из
-дополнительных колонок вьюхи (ключ — имя колонки в нижнем регистре), базовые колонки (`doc_id`, `doc_type`, `file_name`,
-`content_hash`, `created_at`) — поля `DocumentContext`. Документ определяется парой `(doc_type, doc_id)`.
+дополнительных колонок вьюхи, объявленных в классе ленты (ключ — имя колонки в нижнем регистре), базовые колонки
+(`doc_id`, `doc_type`, `file_name`, `content_hash`, `created_at`) — поля `DocumentContext`. Документ определяется парой
+`(doc_type, doc_id)`.
+
+### Ленты вьюх
+
+Лента — небольшой класс на вьюху. Он знает имя вьюхи, её процедуру простановки статуса и дополнительные колонки;
+колонки, которых нет в списке, не читаются. Лента только начитывает первые строки вьюхи (`ReadAsync(limit)`); сервис
+сверяет прочитанное с водяным знаком вьюхи, типами её маршрутов и известными документами, а в конце маршрута этап
+`WriteBackStage` вызывает процедуру простановки статуса через ту же ленту.
 
 ```csharp
-public sealed class DocumentRoute : SigningRoute
+public sealed class ContractFeed(OracleOptions options, IStoredSignatures signatures)
+    : OracleIncomingDocFeed(options, signatures)
+{
+    protected override string View => "sign_contract_v";
+    protected override string Procedure => "sign_contract_set_signed";
+
+    protected override IReadOnlyList<FeedAttribute> Attributes { get; } =
+    [
+        FeedAttribute.Number("amount"),
+        FeedAttribute.String("counterparty"),
+        FeedAttribute.TimestampWithTimeZone("approved_at"),
+    ];
+}
+```
+
+Ленты маршрутов регистрируются в DI автоматически (`AddSigningRouter`) под своим типом. При старте движок проверяет, что
+у каждого маршрута лента есть, имена вьюхи, процедуры и колонок корректны и что две ленты не читают одну вьюху.
+Лента не обязана быть Oracle: достаточно реализовать `IIncomingDocFeed` (`ReadAsync` + `ExecuteAsync`) и
+зарегистрировать класс до вызова `AddSigningRouter`.
+
+### Классы маршрутов
+
+```csharp
+public sealed class DocumentRoute : SigningRoute<IncomingDocumentFeed>   // откуда брать документы этого типа
 {
     public override string Code => "document";   // = doc_type
-
-    public override string SourceView => "sign_incoming_document_v";   // откуда брать документы этого типа
 
     public override IReadOnlyList<RouteVersion> Versions { get; } =
     [
         new(1, new SendStage(), new WaitStage()),
-        new(2, new SendStage(), new WaitStage(), new NotifyStage()),
+        new(2, new SendStage(), new WaitStage(), new NotifyStage(), new WriteBack()),
     ];
 
     // Действие: завершается сразу, срок не нужен.
@@ -111,6 +143,13 @@ public sealed class DocumentRoute : SigningRoute
         public override string Key => "notify";
         protected override string TargetFolder => "large";
         public override Func<DocumentContext, bool>? Condition => doc => doc.GetDecimal("amount") > 10_000;
+    }
+
+    // Результат — в Oracle процедурой вьюхи: выполняет лента маршрута (IncomingDocumentFeed).
+    private sealed class WriteBack : WriteBackStage
+    {
+        public override string Key => "write-back";
+        protected override string SignatureStage => "wait-signed";
     }
 }
 ```
@@ -174,8 +213,9 @@ services.AddSigningRouter([new SubscriptionRoute()])
   `GET <Path>/<id>` (ресурс должен быть доступен и после завершения запроса) и по истечении срока вызывает
   `DELETE <Path>/<id>`. Ответ: `{ "status": "DONE" | "PENDING" | "REJECTED" | "FAILED", "id", "reason" }`.
   408, 429 и 5xx повторяются, остальные 4xx завершают маршрут с `FAILED` / `STAGE_ERROR`.
-- **`OracleWriteBackStage`** (проект `OracleDb`, подключён по умолчанию) — обычно последний этап: берёт подпись,
-  сохранённую этапом `SignatureStage`, и вызывает процедуру `Procedure` вьюхи документа в своей транзакции Oracle
+- **`WriteBackStage`** (вложенный класс `SigningRoute<TDocFeed>`, выполняет лента маршрута) — обычно последний этап:
+  берёт подпись, сохранённую этапом `SignatureStage`; `OracleIncomingDocFeed` вызывает процедуру `Procedure` своей
+  вьюхи в отдельной транзакции Oracle
   (`p_doc_id`, `p_doc_type`, `p_status` = `SIGNED`, `p_signature`, `p_signature_name`, `p_signature_sha256`,
   `p_request_id`). Процедура должна быть идемпотентной: после сбоя шаг повторяется с теми же аргументами. Ошибка
   Oracle — техническая ошибка с повтором; если подписи нет, маршрут завершается с `FAILED`.
@@ -203,9 +243,9 @@ services.AddSigningRouter([new SubscriptionRoute()])
 |---|---|
 | `Invest.Sign.Router.Core` | Движок, модель, классы маршрутов, абстракции. Не зависит от Oracle и файловой системы |
 | `Invest.Sign.Router.PosDb` | База состояния на Postgres (EF Core code first): документы, история статусов, подписи; unit of work, водяной знак обнаружения, чтение истории |
-| `Invest.Sign.Router.OracleDb` | Чтение вьюх входящих документов (`OracleIncomingDocumentFeed`, по экземпляру на вьюху) |
+| `Invest.Sign.Router.OracleDb` | База лент вьюх входящих документов (`OracleIncomingDocFeed`): чтение вьюхи и вызов её процедуры статуса |
 | `Invest.Sign.Router.Infrastructure` | Обработчики этапов (подписание через каталоги, копирование файла, HTTP), чтение файлов с общего ресурса |
-| `Invest.Sign.Router` | Хост (ASP.NET Core): DI, конфигурация, цикл тактов, HTTP API статусов |
+| `Invest.Sign.Router` | Хост (ASP.NET Core): DI, конфигурация, цикл тактов, HTTP API статусов; ленты вьюх (`Feeds/`) и маршруты (`Routes/`) |
 | `Invest.Sign.Router.Tests` | Модульные тесты `Core` на фейках |
 | `Invest.Sign.Router.IntegrationTests` | Тесты на реальных Oracle и Postgres в контейнерах (Testcontainers) |
 | `db/` | SQL-скрипты: схема сервиса, спецификация внешнего контракта, заглушка внешней стороны — см. [db/README.md](db/README.md) |

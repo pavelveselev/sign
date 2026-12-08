@@ -2,29 +2,6 @@ using Invest.Sign.Router.Core.Abstractions;
 
 namespace Invest.Sign.Router.Core.Discovery;
 
-/// <summary>
-/// Лента входящих документов одной вьюхи во внешней системе (Oracle), упорядоченная по
-/// <c>(created_at, doc_type, doc_id)</c>. Строки никогда не меняются и не исчезают.
-/// </summary>
-public interface IIncomingDocumentFeed
-{
-    /// <summary>Вьюха, которую читает лента; документы помечаются ею.</summary>
-    string SourceView { get; }
-
-    /// <summary>
-    /// Документы с <c>created_at &gt;= since</c> (все, если <paramref name="since"/> null), строго после позиции
-    /// <paramref name="after"/>, по возрастанию <c>(created_at, doc_type, doc_id)</c>, не более <paramref name="limit"/>.
-    /// </summary>
-    Task<IReadOnlyList<IncomingDocument>> ReadAsync(
-        DateTimeOffset? since, FeedPosition? after, int limit, CancellationToken cancellationToken);
-}
-
-/// <summary>
-/// Позиция в ленте: последняя прочитанная строка. Тип входит в позицию: строки разных типов с одинаковыми
-/// <c>created_at</c> и <c>doc_id</c> — разные документы.
-/// </summary>
-public sealed record FeedPosition(DateTimeOffset CreatedAt, string DocType, string DocId);
-
 /// <summary>Документы, уже известные сервису (у них есть экземпляр маршрута).</summary>
 public interface IKnownDocuments
 {
@@ -40,8 +17,9 @@ public interface IKnownDocuments
 
 /// <summary>
 /// Новые документы одной вьюхи, когда лента и состояние сервиса живут в разных базах и анти-соединение невозможно.
-/// Лента читается начиная с водяного знака вьюхи (самое позднее <c>created_at</c> известного документа из неё) минус
-/// <see cref="Lookback"/>; уже известные документы отфильтровываются.
+/// Лента начитывается (<see cref="IIncomingDocFeed.ReadAsync"/>), прочитанное сверяется с водяным знаком вьюхи
+/// (самое позднее <c>created_at</c> известного документа из неё) минус <see cref="Lookback"/>, с типами маршрутов вьюхи
+/// и с уже известными документами.
 /// </summary>
 /// <remarks>
 /// Водяной знак — свой у каждой вьюхи: у вьюх разные источники и разное время строк, общий водяной знак отрезал бы
@@ -49,14 +27,27 @@ public interface IKnownDocuments
 /// Окно <see cref="Lookback"/> страхует от строк, которые стали видны позже строк с бо́льшим <c>created_at</c>
 /// (например, транзакция внешней стороны зафиксирована с опозданием). Документ, ставший видимым позже, чем через
 /// <see cref="Lookback"/> после водяного знака, обнаружен не будет.
+/// Лента читается один раз за такт, без постраничного дочитывания: строки, отсеянные сверкой (известные, старше
+/// водяного знака, других типов), занимают место в лимите. Поэтому вьюха должна отдавать только строки, которые ещё
+/// ждут обработки, — после процедуры простановки статуса строка из неё уходит.
 /// </remarks>
 public sealed class WatermarkIncomingDocumentSource
 {
-    private readonly IIncomingDocumentFeed _feed;
+    private readonly IIncomingDocFeed _feed;
     private readonly IKnownDocuments _known;
+    private readonly HashSet<string> _docTypes;
 
-    public WatermarkIncomingDocumentSource(IIncomingDocumentFeed feed, IKnownDocuments known, TimeSpan lookback)
+    /// <param name="docTypes">Типы маршрутов вьюхи: строки других типов пропускаются.</param>
+    public WatermarkIncomingDocumentSource(
+        IIncomingDocFeed feed, IReadOnlyCollection<string> docTypes, IKnownDocuments known, TimeSpan lookback)
     {
+        ArgumentNullException.ThrowIfNull(feed);
+        ArgumentNullException.ThrowIfNull(docTypes);
+        if (docTypes.Count == 0 || docTypes.Any(string.IsNullOrWhiteSpace))
+        {
+            throw new ArgumentException("At least one document type is required, none empty.", nameof(docTypes));
+        }
+
         if (lookback < TimeSpan.Zero)
         {
             throw new ArgumentOutOfRangeException(nameof(lookback), lookback, "Lookback must not be negative.");
@@ -64,10 +55,15 @@ public sealed class WatermarkIncomingDocumentSource
 
         _feed = feed;
         _known = known;
+        _docTypes = new HashSet<string>(docTypes, StringComparer.Ordinal);
+        DocTypes = _docTypes.Order(StringComparer.Ordinal).ToArray();
         Lookback = lookback;
     }
 
     public string SourceView => _feed.SourceView;
+
+    /// <summary>Типы документов, которые берутся из ленты.</summary>
+    public IReadOnlyList<string> DocTypes { get; }
 
     public TimeSpan Lookback { get; }
 
@@ -78,29 +74,17 @@ public sealed class WatermarkIncomingDocumentSource
         var watermark = await _known.GetWatermarkAsync(SourceView, cancellationToken);
         var since = watermark - Lookback;
 
-        var result = new List<IncomingDocument>(limit);
-        FeedPosition? after = null;
-        while (result.Count < limit)
+        var rows = await _feed.ReadAsync(limit, cancellationToken);
+        var candidates = rows
+            .Where(d => _docTypes.Contains(d.DocType))
+            .Where(d => since is null || d.CreatedAt >= since)
+            .ToList();
+        if (candidates.Count == 0)
         {
-            // В окне Lookback большинство строк уже известны, поэтому лента читается постранично до набора лимита.
-            var page = await _feed.ReadAsync(since, after, limit, cancellationToken);
-            if (page.Count == 0)
-            {
-                break;
-            }
-
-            var known = await _known.FindKnownAsync(page.Select(d => d.Key).ToList(), cancellationToken);
-            result.AddRange(page.Where(d => !known.Contains(d.Key)).Take(limit - result.Count));
-
-            if (page.Count < limit)
-            {
-                break;
-            }
-
-            var last = page[^1];
-            after = new FeedPosition(last.CreatedAt, last.DocType, last.DocId);
+            return [];
         }
 
-        return result;
+        var known = await _known.FindKnownAsync(candidates.Select(d => d.Key).ToList(), cancellationToken);
+        return candidates.Where(d => !known.Contains(d.Key)).Take(limit).ToList();
     }
 }

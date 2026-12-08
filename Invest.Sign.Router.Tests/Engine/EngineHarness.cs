@@ -38,10 +38,13 @@ public sealed class EngineHarness
     public EngineHarness()
     {
         Incoming = new FakeIncomingDocumentSource(Db);
-        Handlers = new StageHandlerRegistry(new FakeSigningStageHandler(Db), Scripted);
+        Handlers = new StageHandlerRegistry(new FakeSigningStageHandler(Db), Scripted, Feed);
     }
 
     public ScriptedStageHandler Scripted { get; } = new();
+
+    /// <summary>Лента тестовых маршрутов.</summary>
+    public TestFeed Feed { get; } = new();
 
     /// <summary>Можно дополнять до первого использования <see cref="Engine"/>.</summary>
     public StageHandlerRegistry Handlers { get; }

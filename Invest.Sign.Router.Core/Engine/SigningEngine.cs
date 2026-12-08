@@ -2,6 +2,7 @@ using System.Security.Cryptography;
 using System.Text.Json;
 using System.Text.Json.Serialization;
 using Invest.Sign.Router.Core.Abstractions;
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Model;
 using Invest.Sign.Router.Core.Routing;
 
@@ -33,9 +34,13 @@ public sealed class SigningEngine
     private readonly RouteRegistry _routes;
     private readonly EngineOptions _options;
 
+    /// <summary>Вьюха ленты каждого маршрута (<see cref="RouteDefinition.FeedType"/>), в нижнем регистре.</summary>
+    private readonly Dictionary<Type, string> _sourceViews;
+
     /// <exception cref="ArgumentException">Настройки некорректны.</exception>
     /// <exception cref="InvalidOperationException">
-    /// Обработчик какого-либо этапа не зарегистрирован или отклонил настройки этапа.
+    /// Обработчик какого-либо этапа или лента маршрута не зарегистрированы, обработчик отклонил настройки этапа или
+    /// две ленты читают одну вьюху.
     /// </exception>
     public SigningEngine(
         IUnitOfWorkFactory unitOfWork,
@@ -54,7 +59,7 @@ public sealed class SigningEngine
             throw new ArgumentException($"Invalid engine options: {string.Join(" ", errors)}", nameof(options));
         }
 
-        ValidateHandlers(routes, handlers);
+        _sourceViews = ValidateHandlers(routes, handlers);
 
         _unitOfWork = unitOfWork;
         _incoming = incoming;
@@ -191,7 +196,7 @@ public sealed class SigningEngine
 
         // Поля во вьюхах разные: маршрут, рассчитанный на одну вьюху, на данных другой не запускается.
         var failure = route is null ? StatusReasons.UnknownDocType
-            : !string.Equals(route.SourceView, document.SourceView, StringComparison.OrdinalIgnoreCase)
+            : !string.Equals(_sourceViews[route.FeedType], document.SourceView, StringComparison.OrdinalIgnoreCase)
                 ? StatusReasons.SourceViewMismatch
                 : null;
         if (failure is not null)
@@ -649,9 +654,38 @@ public sealed class SigningEngine
         return JsonSerializer.Serialize(results);
     }
 
-    private static void ValidateHandlers(RouteRegistry routes, IStageHandlerResolver handlers)
+    /// <summary>Проверяет обработчики этапов и ленты маршрутов; возвращает вьюху каждой ленты.</summary>
+    private static Dictionary<Type, string> ValidateHandlers(RouteRegistry routes, IStageHandlerResolver handlers)
     {
         var errors = new List<string>();
+        var views = new Dictionary<Type, string>();
+        foreach (var (feedType, docTypes) in routes.DocTypesByFeed)
+        {
+            var subject = $"Feed {feedType.Name} (routes {string.Join(", ", docTypes)})";
+            if (handlers.Find(feedType) is not IIncomingDocFeed feed)
+            {
+                errors.Add($"{subject}: feed is not registered.");
+                continue;
+            }
+
+            var view = feed.SourceView;
+            if (!DatabaseIdentifier.IsValid(view))
+            {
+                errors.Add($"{subject}: source view '{view}' must be an unquoted database identifier.");
+                continue;
+            }
+
+            // Имя без кавычек не зависит от регистра: приводится к одному виду, чтобы одна вьюха не превратилась в две.
+            view = view.ToLowerInvariant();
+            if (views.FirstOrDefault(v => v.Value == view).Key is { } other)
+            {
+                errors.Add($"{subject}: source view '{view}' is already read by feed {other.Name}.");
+                continue;
+            }
+
+            views[feedType] = view;
+        }
+
         foreach (var route in routes.All.OrderBy(r => r.Code, StringComparer.Ordinal).ThenBy(r => r.Version))
         {
             foreach (var stage in route.Stages)
@@ -671,6 +705,8 @@ public sealed class SigningEngine
         {
             throw new InvalidOperationException($"Invalid stage handlers: {string.Join(" ", errors)}");
         }
+
+        return views;
     }
 
     /// <summary>Настройки этапа для аудита. Несериализуемые настройки записываются строкой, а не роняют шаг.</summary>

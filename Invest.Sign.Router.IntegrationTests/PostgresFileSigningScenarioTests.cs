@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Invest.Sign.Router.Core.Abstractions;
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Engine;
 using Invest.Sign.Router.Core.Routing;
 using Invest.Sign.Router.Infrastructure.Stages;
@@ -15,11 +16,21 @@ namespace Invest.Sign.Router.IntegrationTests;
 [Collection(PostgresCollection.Name)]
 public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyncLifetime
 {
-    private sealed class DocumentRoute : SigningRoute
+    /// <summary>Лента вьюхи без Oracle: документы в этом тесте приходят из <see cref="ListIncomingDocumentSource"/>.</summary>
+    private sealed class IncomingFeed : IIncomingDocFeed
+    {
+        public string SourceView => "sign_incoming_document_v";
+
+        public Task<IReadOnlyList<IncomingDocument>> ReadAsync(int limit, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
+        public Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+    }
+
+    private sealed class DocumentRoute : SigningRoute<IncomingFeed>
     {
         public override string Code => "document";
-
-        public override string SourceView => "sign_incoming_document_v";
 
         public override IReadOnlyList<RouteVersion> Versions { get; } = [new(1, new SendStage(), new WaitStage())];
 
@@ -62,7 +73,7 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
             _factory,
             _incoming,
             new NoFiles(),
-            new StageHandlerRegistry(new SendToSigningStageHandler(_dirs), new WaitSignedStageHandler(_dirs)),
+            new StageHandlerRegistry(new SendToSigningStageHandler(_dirs), new WaitSignedStageHandler(_dirs), new IncomingFeed()),
             new RouteRegistry([new DocumentRoute()]),
             new EngineOptions(),
             "replica-a");

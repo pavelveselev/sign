@@ -6,6 +6,7 @@ using Invest.Sign.Router.Infrastructure.Files;
 using Invest.Sign.Router.Infrastructure.Stages;
 using Invest.Sign.Router.OracleDb;
 using Invest.Sign.Router.PosDb;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.Options;
 
 namespace Invest.Sign.Router;
@@ -14,8 +15,10 @@ public static class RouterServiceCollectionExtensions
 {
     /// <summary>
     /// Регистрирует движок маршрутов и цикл тактов. Состояние документов, история статусов и подписи — в Postgres;
-    /// Oracle — источник новых документов (вьюхи входящих) и получатель результата (процедуры записи, этап
-    /// <see cref="OracleWriteBackStage"/>). По умолчанию подключены этапы подписания через каталоги и записи в Oracle.
+    /// Oracle — источник новых документов и получатель результата: ленты вьюх (<see cref="IIncomingDocFeed"/>, тип
+    /// указан в <see cref="SigningRoute{TDocFeed}"/>) читают вьюхи входящих и вызывают их процедуры простановки статуса.
+    /// Ленты маршрутов регистрируются автоматически под своим типом. По умолчанию подключены этапы подписания через
+    /// каталоги.
     /// </summary>
     /// <param name="routes">Классы маршрутов, по одному на тип документа; по умолчанию — <see cref="DefaultRoutes.All"/>.</param>
     public static IServiceCollection AddSigningRouter(
@@ -33,7 +36,8 @@ public static class RouterServiceCollectionExtensions
             .Configure<IOptions<RouterOptions>>((host, router) => host.ShutdownTimeout = router.Value.ShutdownTimeout);
 
         // Реестр строится сразу: некорректный маршрут или два класса на один тип документа останавливают запуск.
-        services.AddSingleton(new RouteRegistry(routes ?? DefaultRoutes.All));
+        var registry = new RouteRegistry(routes ?? DefaultRoutes.All);
+        services.AddSingleton(registry);
 
         services.AddSingleton(sp => ReplicaIdentity.Create(sp.GetRequiredService<IOptions<RouterOptions>>().Value));
 
@@ -45,16 +49,23 @@ public static class RouterServiceCollectionExtensions
         services.AddSingleton<DocumentStatusService>();
         services.AddSingleton<IStoredSignatures>(sp => new PostgresStoredSignatures(sp.GetRequiredService<IDocumentDbContextFactory>()));
 
+        // Ленты вьюх (OracleIncomingDocFeed и др.) — обработчики этапа записи результата, регистрируются под своим типом.
+        // Ленту, зарегистрированную до вызова AddSigningRouter, не заменяем.
+        services.AddSingleton(sp => sp.GetRequiredService<IOptions<OracleOptions>>().Value);
+        foreach (var feedType in registry.DocTypesByFeed.Keys)
+        {
+            services.TryAddSingleton(feedType);
+        }
+
         // Новые документы: по ленте на каждую вьюху, на которую ссылаются маршруты (только типы этих маршрутов),
         // минус документы, уже известные базе состояния. Водяной знак — свой у каждой вьюхи.
         services.AddSingleton<IIncomingDocumentSource>(sp =>
         {
-            var oracle = sp.GetRequiredService<IOptions<OracleOptions>>().Value;
             var known = new PostgresKnownDocuments(sp.GetRequiredService<IDocumentDbContextFactory>());
             var lookback = sp.GetRequiredService<IOptions<RouterOptions>>().Value.DiscoveryLookback;
-            return new MultiViewIncomingDocumentSource(sp.GetRequiredService<RouteRegistry>().DocTypesBySourceView
-                .Select(view => new WatermarkIncomingDocumentSource(
-                    new OracleIncomingDocumentFeed(oracle, view.Key, view.Value), known, lookback)));
+            return new MultiViewIncomingDocumentSource(registry.DocTypesByFeed
+                .Select(feed => new WatermarkIncomingDocumentSource(
+                    (IIncomingDocFeed)sp.GetRequiredService(feed.Key), feed.Value, known, lookback)));
         });
 
         // Этапы по умолчанию передают файл результата сами; чтение с общего ресурса подключается AddSignedFiles().
@@ -63,8 +74,6 @@ public static class RouterServiceCollectionExtensions
         // Обработчики этапов регистрируются под своим конкретным типом: этап ссылается на него через RouteStage<T>.
         // Если маршрут ссылается на незарегистрированный обработчик, движок не создастся и хост не запустится.
         services.AddFileSigningStages();
-        services.AddSingleton(sp => new OracleWriteBackStageHandler(
-            sp.GetRequiredService<IOptions<OracleOptions>>().Value, sp.GetRequiredService<IStoredSignatures>()));
         services.AddSingleton<IStageHandlerResolver>(sp => new ServiceProviderStageHandlerResolver(sp));
 
         services.AddSingleton(sp => new SigningEngine(

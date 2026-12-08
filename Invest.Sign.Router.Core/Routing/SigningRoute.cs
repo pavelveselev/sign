@@ -1,65 +1,43 @@
 using Invest.Sign.Router.Core.Abstractions;
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Model;
 
 namespace Invest.Sign.Router.Core.Routing;
 
 /// <summary>
-/// Маршрут типа документа: один класс на тип документа, все версии маршрута — в нём.
-/// <see cref="Build"/> проверяет маршрут и возвращает определения всех версий.
+/// Маршрут типа документа: один класс на тип документа, все версии маршрута — в нём. Наследуйте
+/// <see cref="SigningRoute{TDocFeed}"/>. <see cref="Build"/> проверяет маршрут и возвращает определения всех версий.
 /// </summary>
 /// <remarks>
 /// Экземпляр маршрута запоминает код и версию. Версию, по которой могли быть запущены документы, не редактируют:
 /// изменение этапов — новая версия в <see cref="Versions"/>, старая остаётся, пока по ней есть документы в работе.
 /// </remarks>
-/// <example>
-/// <code>
-/// public sealed class ContractRoute : SigningRoute
-/// {
-///     public override string Code => "contract";
-///
-///     public override string SourceView => "sign_contract_v";
-///
-///     public override IReadOnlyList&lt;RouteVersion&gt; Versions { get; } =
-///     [
-///         new(1, new LegalStage()),
-///         new(2, new LegalStage(), new DirectorStage()),
-///     ];
-/// }
-/// </code>
-/// </example>
 public abstract class SigningRoute
 {
+    // Наследники — только SigningRoute<TDocFeed>: у маршрута всегда есть вьюха.
+    private protected SigningRoute()
+    {
+    }
+
     /// <summary>Код маршрута, равный типу документа (<c>doc_type</c>), который обслуживает маршрут.</summary>
     public abstract string Code { get; }
 
-    /// <summary>
-    /// Вьюха входящих документов во внешней схеме, из которой берутся документы этого типа (строки с
-    /// <c>doc_type = </c><see cref="Code"/>). Одну вьюху могут читать несколько маршрутов. Идентификатор без кавычек.
-    /// </summary>
-    /// <remarks>
-    /// Общая для всех версий: у экземпляра маршрута вьюха зафиксирована при создании. Смена вьюхи у работающего
-    /// маршрута означает, что новая вьюха будет прочитана с начала (у неё ещё нет водяного знака).
-    /// </remarks>
-    public abstract string SourceView { get; }
-
     /// <summary>Версии маршрута. Новые документы получают наибольшую.</summary>
     public abstract IReadOnlyList<RouteVersion> Versions { get; }
+
+    /// <summary>Тип ленты (<see cref="IIncomingDocFeed"/>) вьюхи, из которой берутся документы маршрута.</summary>
+    public abstract Type FeedType { get; }
 
     /// <summary>Проверяет маршрут и возвращает неизменяемые определения всех версий. Сообщает обо всех ошибках сразу.</summary>
     /// <exception cref="RouteDefinitionException">Маршрут некорректен.</exception>
     public IReadOnlyList<RouteDefinition> Build()
     {
         var code = Code;
-        var sourceView = SourceView;
+        var feedType = FeedType;
         var versions = Versions ?? [];
         var errors = new List<string>();
 
         Identifier.Validate("Route code", code, RouteLimits.MaxCodeLength, errors);
-
-        if (!DatabaseIdentifier.IsValid(sourceView))
-        {
-            errors.Add($"Source view '{sourceView}' must be an unquoted database identifier.");
-        }
 
         if (versions.Count == 0)
         {
@@ -87,11 +65,9 @@ public abstract class SigningRoute
             throw new RouteDefinitionException($"Route '{code}' ({GetType().Name})", errors);
         }
 
-        // Имя без кавычек не зависит от регистра: приводится к одному виду, чтобы одна вьюха не превратилась в две.
-        sourceView = sourceView.ToLowerInvariant();
         return versions
             .OrderBy(v => v.Number)
-            .Select(v => new RouteDefinition(code, v.Number, sourceView, v.Stages.Select(BuildStage).ToArray()))
+            .Select(v => new RouteDefinition(code, v.Number, feedType, v.Stages.Select(BuildStage).ToArray()))
             .ToArray();
     }
 
@@ -148,6 +124,59 @@ public abstract class SigningRoute
         items.GroupBy(x => x).Where(g => g.Count() > 1).Select(g => g.Key);
 
     public override string ToString() => Code;
+}
+
+/// <summary>
+/// Маршрут типа документа, документы которого приходят из вьюхи <typeparamref name="TDocFeed"/> (строки с
+/// <c>doc_type = </c><see cref="SigningRoute.Code"/>). Одну вьюху могут читать несколько маршрутов.
+/// </summary>
+/// <typeparam name="TDocFeed">
+/// Лента вьюхи; регистрируется в DI под своим конкретным типом (проверяется при запуске движка). Общая для всех версий:
+/// смена ленты у работающего маршрута означает, что новая вьюха будет прочитана с начала (у неё ещё нет водяного знака).
+/// </typeparam>
+/// <example>
+/// <code>
+/// public sealed class ContractRoute : SigningRoute&lt;ContractFeed&gt;
+/// {
+///     public override string Code => "contract";
+///
+///     public override IReadOnlyList&lt;RouteVersion&gt; Versions { get; } =
+///     [
+///         new(1, new LegalStage()),
+///         new(2, new LegalStage(), new WriteBack()),
+///     ];
+///
+///     private sealed class WriteBack : WriteBackStage
+///     {
+///         public override string Key => "write-back";
+///
+///         protected override string SignatureStage => "legal";
+///     }
+/// }
+/// </code>
+/// </example>
+public abstract class SigningRoute<TDocFeed> : SigningRoute
+    where TDocFeed : IIncomingDocFeed
+{
+    public sealed override Type FeedType => typeof(TDocFeed);
+
+    /// <summary>
+    /// Этап-действие, обычно последний: передаёт результат во внешнюю систему лентой маршрута — она вызывает
+    /// процедуру простановки статуса своей вьюхи (<see cref="IStageHandler.ExecuteAsync"/> у <typeparamref name="TDocFeed"/>).
+    /// Подпись берётся из этапа <see cref="SignatureStage"/>, который её сохранил.
+    /// </summary>
+    protected abstract class WriteBackStage : RouteStage<TDocFeed>
+    {
+        /// <summary>Ключ этапа, сохранившего подпись. Должен стоять в маршруте раньше этого этапа.</summary>
+        protected abstract string SignatureStage { get; }
+
+        /// <summary>Статус, который процедура ставит документу.</summary>
+        protected virtual string Status => FeedWriteBackSettings.Signed;
+
+        public sealed override IReadOnlyList<string> Inputs => [SignatureStage];
+
+        public sealed override object? Settings => new FeedWriteBackSettings(SignatureStage, Status);
+    }
 }
 
 /// <summary>Версия маршрута: номер и этапы в порядке выполнения.</summary>

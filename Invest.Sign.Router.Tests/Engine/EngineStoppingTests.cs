@@ -22,7 +22,7 @@ public class EngineStoppingTests
 
         using var stopping = new CancellationTokenSource();
         var handler = new StoppingHandler(stopping, new FakeSigningStageHandler(_h.Db));
-        var handlers = new StageHandlerRegistry().Add(typeof(FakeSigningStageHandler), handler);
+        var handlers = new StageHandlerRegistry(_h.Feed).Add(typeof(FakeSigningStageHandler), handler);
         var engine = new SigningEngine(
             new FakeUnitOfWorkFactory(_h.Db), _h.Incoming, _h.Files, handlers, new RouteRegistry([TwoStage]), _h.Options, ReplicaA);
 

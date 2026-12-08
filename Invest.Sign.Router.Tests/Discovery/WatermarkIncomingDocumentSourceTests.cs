@@ -11,7 +11,7 @@ public class WatermarkIncomingDocumentSourceTests
     private readonly FakeKnown _known = new();
 
     [Fact]
-    public async Task Without_known_documents_reads_the_whole_feed_from_the_start()
+    public async Task Without_known_documents_takes_every_row_read()
     {
         _feed.Add("a", T0);
         _feed.Add("b", T0.AddMinutes(1));
@@ -19,23 +19,21 @@ public class WatermarkIncomingDocumentSourceTests
         var result = await Source(TimeSpan.FromDays(1)).GetNewAsync(10, default);
 
         Assert.Equal(["a", "b"], result.Select(d => d.DocId));
-        Assert.Null(Assert.Single(_feed.Calls).Since);
+        Assert.Equal([10], _feed.Limits);
     }
 
     [Fact]
-    public async Task Reads_from_watermark_minus_lookback_and_skips_known_documents()
+    public async Task Skips_rows_older_than_watermark_minus_lookback_and_known_documents()
     {
-        _feed.Add("old", T0.AddDays(-5));
-        _feed.Add("late", T0.AddHours(-2));   // стал виден позже, чем "known"
+        _feed.Add("old", T0.AddDays(-5));     // старше водяного знака минус окно
+        _feed.Add("late", T0.AddHours(-2));   // стал виден позже, чем "known", но в окне
         _feed.Add("known", T0);
         _feed.Add("new", T0.AddMinutes(1));
-        _known.Add("view_a", "old", T0.AddDays(-5));
         _known.Add("view_a", "known", T0);
 
         var result = await Source(TimeSpan.FromHours(3)).GetNewAsync(10, default);
 
         Assert.Equal(["late", "new"], result.Select(d => d.DocId));
-        Assert.Equal(T0.AddHours(-3), _feed.Calls[0].Since);
     }
 
     [Fact]
@@ -50,7 +48,6 @@ public class WatermarkIncomingDocumentSourceTests
         var result = await Source(TimeSpan.Zero).GetNewAsync(10, default);
 
         Assert.Equal(["new"], result.Select(d => d.DocId));
-        Assert.Equal(T0, _feed.Calls[0].Since);
     }
 
     [Fact]
@@ -66,50 +63,40 @@ public class WatermarkIncomingDocumentSourceTests
     }
 
     [Fact]
-    public async Task Pages_through_known_documents_until_the_limit_is_filled()
+    public async Task Reads_the_feed_once_per_call()
     {
-        for (var i = 0; i < 7; i++)
+        for (var i = 0; i < 3; i++)
         {
-            var id = $"k{i}";
-            _feed.Add(id, T0.AddSeconds(i));
-            _known.Add("view_a", id, T0.AddSeconds(i));
+            _feed.Add($"k{i}", T0.AddSeconds(i));
+            _known.Add("view_a", $"k{i}", T0.AddSeconds(i));
         }
 
-        // Одинаковое время: позиция в ленте различает строки по doc_id.
         _feed.Add("n1", T0.AddSeconds(10));
-        _feed.Add("n2", T0.AddSeconds(10));
-        _feed.Add("n3", T0.AddSeconds(10));
 
-        var result = await Source(TimeSpan.FromDays(1)).GetNewAsync(2, default);
-
-        Assert.Equal(["n1", "n2"], result.Select(d => d.DocId));
-        Assert.True(_feed.Calls.Count > 1);
-    }
-
-    [Fact]
-    public async Task Page_boundary_between_types_with_the_same_time_and_id_loses_nothing()
-    {
-        // Время и идентификатор одинаковые: позиция в ленте различает строки по типу.
-        _feed.Add("1", T0, "a");
-        _feed.Add("1", T0, "b");
-        _feed.Add("1", T0, "c");
-        _known.Add("view_a", "1", T0, "a");
-
-        var result = await Source(TimeSpan.FromDays(1)).GetNewAsync(1, default);
-
-        Assert.Equal("b", Assert.Single(result).DocType);
-        Assert.Equal(new FeedPosition(T0, "a", "1"), _feed.Calls[1].After);
-    }
-
-    [Fact]
-    public async Task Stops_when_the_feed_is_exhausted()
-    {
-        _feed.Add("k", T0);
-        _known.Add("view_a", "k", T0);
-
-        var result = await Source(TimeSpan.Zero).GetNewAsync(1, default);
+        // Известные строки заняли весь лимит: новые придут, когда вьюха перестанет отдавать известные.
+        var result = await Source(TimeSpan.FromDays(1)).GetNewAsync(3, default);
 
         Assert.Empty(result);
+        Assert.Equal([3], _feed.Limits);
+    }
+
+    [Fact]
+    public async Task Takes_only_the_document_types_of_its_routes()
+    {
+        _feed.Add("1", T0, "contract");
+        _feed.Add("2", T0, "other");
+        _feed.Add("3", T0, "invoice");
+
+        var result = await new WatermarkIncomingDocumentSource(_feed, ["invoice", "contract", "invoice"], _known, TimeSpan.Zero)
+            .GetNewAsync(10, default);
+
+        Assert.Equal(["1", "3"], result.Select(d => d.DocId));
+    }
+
+    [Fact]
+    public void Source_without_document_types_is_rejected()
+    {
+        Assert.Throws<ArgumentException>(() => new WatermarkIncomingDocumentSource(_feed, [], _known, TimeSpan.Zero));
     }
 
     // ---- Несколько вьюх. ----
@@ -173,12 +160,14 @@ public class WatermarkIncomingDocumentSourceTests
         Assert.Contains("view_a", ex.Message, StringComparison.OrdinalIgnoreCase);
     }
 
-    private WatermarkIncomingDocumentSource Source(TimeSpan lookback) => new(_feed, _known, lookback);
+    private static readonly string[] DocTypes = ["document", "contract", "invoice", "a", "b", "c"];
+
+    private WatermarkIncomingDocumentSource Source(TimeSpan lookback) => new(_feed, DocTypes, _known, lookback);
 
     private MultiViewIncomingDocumentSource Multi(params FakeFeed[] feeds) =>
-        new(feeds.Select(f => new WatermarkIncomingDocumentSource(f, _known, TimeSpan.FromDays(1))));
+        new(feeds.Select(f => new WatermarkIncomingDocumentSource(f, DocTypes, _known, TimeSpan.FromDays(1))));
 
-    private sealed class FakeFeed(string view) : IIncomingDocumentFeed
+    private sealed class FakeFeed(string view) : IIncomingDocFeed
     {
         private readonly List<IncomingDocument> _rows = [];
 
@@ -186,23 +175,20 @@ public class WatermarkIncomingDocumentSourceTests
 
         public Exception? Error { get; init; }
 
-        public List<(DateTimeOffset? Since, FeedPosition? After)> Calls { get; } = [];
+        public List<int> Limits { get; } = [];
 
         public void Add(string docId, DateTimeOffset createdAt, string docType = "document") =>
             _rows.Add(new IncomingDocument(view, docId, docType, null, null, null, createdAt));
 
-        public Task<IReadOnlyList<IncomingDocument>> ReadAsync(
-            DateTimeOffset? since, FeedPosition? after, int limit, CancellationToken cancellationToken)
+        public Task<IReadOnlyList<IncomingDocument>> ReadAsync(int limit, CancellationToken cancellationToken)
         {
             if (Error is not null)
             {
                 throw Error;
             }
 
-            Calls.Add((since, after));
+            Limits.Add(limit);
             IReadOnlyList<IncomingDocument> page = _rows
-                .Where(r => since is null || r.CreatedAt >= since)
-                .Where(r => after is null || Compare(r, after) > 0)
                 .OrderBy(r => r.CreatedAt)
                 .ThenBy(r => r.DocType, StringComparer.Ordinal)
                 .ThenBy(r => r.DocId, StringComparer.Ordinal)
@@ -211,16 +197,8 @@ public class WatermarkIncomingDocumentSourceTests
             return Task.FromResult(page);
         }
 
-        private static int Compare(IncomingDocument row, FeedPosition after)
-        {
-            var result = row.CreatedAt.CompareTo(after.CreatedAt);
-            if (result == 0)
-            {
-                result = string.CompareOrdinal(row.DocType, after.DocType);
-            }
-
-            return result == 0 ? string.CompareOrdinal(row.DocId, after.DocId) : result;
-        }
+        public Task<StageOutcome> ExecuteAsync(StageContext stage, CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
     }
 
     private sealed class FakeKnown : IKnownDocuments

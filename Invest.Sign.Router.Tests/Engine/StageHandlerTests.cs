@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using Invest.Sign.Router.Core.Abstractions;
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Engine;
 using Invest.Sign.Router.Core.Model;
 using Invest.Sign.Router.Core.Routing;
@@ -298,12 +299,92 @@ public class StageHandlerTests
     [Fact]
     public void Engine_does_not_start_when_a_stage_handler_is_not_registered()
     {
-        var registry = new StageHandlerRegistry(new FakeSigningStageHandler(Db));
+        var registry = new StageHandlerRegistry(new FakeSigningStageHandler(Db), _h.Feed);
 
         var ex = Assert.Throws<InvalidOperationException>(() => new SigningEngine(
             new FakeUnitOfWorkFactory(Db), _h.Incoming, _h.Files, registry, new RouteRegistry([Custom]), _h.Options, ReplicaA));
 
         Assert.Contains("Route custom@v1, stage 'x': handler ScriptedStageHandler is not registered.", ex.Message);
+    }
+
+    [Fact]
+    public void Engine_does_not_start_when_the_feed_of_a_route_is_not_registered()
+    {
+        var registry = new StageHandlerRegistry(new FakeSigningStageHandler(Db));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new SigningEngine(
+            new FakeUnitOfWorkFactory(Db), _h.Incoming, _h.Files, registry, new RouteRegistry([TwoStage]), _h.Options, ReplicaA));
+
+        Assert.Contains("Feed TestFeed (routes two-stage): feed is not registered.", ex.Message);
+    }
+
+    [Theory]
+    [InlineData("")]
+    [InlineData("schema.view")]
+    [InlineData("view; DROP TABLE x")]
+    [InlineData("\"quoted\"")]
+    [InlineData("1view")]
+    public void Engine_does_not_start_when_a_feed_view_is_not_a_plain_identifier(string view)
+    {
+        var registry = new StageHandlerRegistry(new FakeSigningStageHandler(Db), new TestFeed(view));
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new SigningEngine(
+            new FakeUnitOfWorkFactory(Db), _h.Incoming, _h.Files, registry, new RouteRegistry([TwoStage]), _h.Options, ReplicaA));
+
+        Assert.Contains("must be an unquoted database identifier", ex.Message);
+    }
+
+    [Fact]
+    public void Engine_does_not_start_when_two_feeds_read_one_view()
+    {
+        var registry = new StageHandlerRegistry(new FakeSigningStageHandler(Db), _h.Feed, new OtherFeed("TEST_V"));
+        var routes = new RouteRegistry([TwoStage, new OtherRoute()]);
+
+        var ex = Assert.Throws<InvalidOperationException>(() => new SigningEngine(
+            new FakeUnitOfWorkFactory(Db), _h.Incoming, _h.Files, registry, routes, _h.Options, ReplicaA));
+
+        Assert.Contains("source view 'test_v' is already read by feed", ex.Message);
+    }
+
+    [Fact]
+    public async Task Write_back_stage_runs_on_the_feed_of_the_route()
+    {
+        var feed = new OtherFeed("other_v");
+        _h.Handlers.Add(typeof(OtherFeed), feed);
+        _h.Registry = new RouteRegistry([TwoStage, new OtherRoute()]);
+        _h.Incoming.Add("doc-1", "other", sourceView: "other_v");
+        Handler.OnExecute = _ => new StageOutcome.Done();
+        await _h.Engine.DiscoverAsync(CancellationToken.None);
+        var id = Db.RouteByDoc("doc-1").Id;
+
+        for (var i = 0; i < 10 && Db.Routes[id].Status == RouteStatus.Active; i++)
+        {
+            await _h.StepAdvancedAsync(id);
+        }
+
+        var stage = Assert.Single(feed.Executed);
+        Assert.Equal("write-back", stage.StageKey);
+        Assert.Equal(new FeedWriteBackSettings("sign"), stage.Settings);
+        Assert.Empty(_h.Feed.Executed);
+        Assert.Equal(RouteStatus.Completed, Db.Routes[id].Status);
+    }
+
+    private sealed class OtherFeed(string view) : FakeFeedBase(view);
+
+    /// <summary>Маршрут другой вьюхи: этап "sign", затем запись результата лентой <see cref="OtherFeed"/>.</summary>
+    private sealed class OtherRoute : SigningRoute<OtherFeed>
+    {
+        public override string Code => "other";
+
+        public override IReadOnlyList<RouteVersion> Versions { get; } =
+            [new(1, new ScriptedStage("sign", null, null), new WriteBack())];
+
+        private sealed class WriteBack : WriteBackStage
+        {
+            public override string Key => "write-back";
+
+            protected override string SignatureStage => "sign";
+        }
     }
 
     [Fact]

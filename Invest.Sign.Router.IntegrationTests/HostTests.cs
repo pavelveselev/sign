@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Net;
 using System.Text.Json;
 using Invest.Sign.Router.Core.Routing;
+using Invest.Sign.Router.Feeds;
 using Invest.Sign.Router.Infrastructure.Stages;
 using Invest.Sign.Router.IntegrationTests.Infrastructure;
 using Microsoft.AspNetCore.Builder;
@@ -122,12 +123,10 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
 
     private static readonly SubscriptionRoute Subscription = new();
 
-    private sealed class SubscriptionRoute : SigningRoute
+    // Та же лента, что у маршрута документа: одну вьюху читают несколько маршрутов.
+    private sealed class SubscriptionRoute : SigningRoute<IncomingDocumentFeed>
     {
         public override string Code => "subscription";
-
-        // Та же вьюха, что у маршрута документа: одну вьюху читают несколько маршрутов.
-        public override string SourceView => "sign_incoming_document_v";
 
         public override IReadOnlyList<RouteVersion> Versions { get; } =
             [new(1, new ManualStage(), new SubmitStage(), new WaitStage())];

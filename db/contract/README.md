@@ -11,17 +11,19 @@ write-back procedures listed here; it has no tables of its own in Oracle and wri
 
 ## Incoming document views
 
-Documents to be routed for signing come from one or more views. Each route (document type) names
-its view in code (`SigningRoute.SourceView`); several document types may share a view. The service
+Documents to be routed for signing come from one or more views. Each view is described in code by a
+small feed class (`OracleIncomingDocFeed`: view name, write-back procedure, additional columns), and
+each route (document type) names its feed (`SigningRoute<TDocFeed>`); several document types may share
+a view. The service
 reads from a view only the rows whose `doc_type` has a route on that view; rows of other types are
 ignored.
 
 | Object | Kind | Service needs |
 |---|---|---|
 | `sign_incoming_document_v` | view | `SELECT` |
-| other views named by routes | view | `SELECT` |
+| other views named by feed classes | view | `SELECT` |
 | `sign_document_set_signed` | procedure | `EXECUTE` |
-| one write-back procedure per view, named by routes | procedure | `EXECUTE` |
+| one write-back procedure per view, named by its feed class | procedure | `EXECUTE` |
 
 ### Base columns
 
@@ -37,22 +39,23 @@ Every incoming document view has these columns (names are case-insensitive, unqu
 
 ### Additional columns
 
-Any other column of a view is an attribute of the document. The service stores the attributes as a
-JSON object, key = column name in lower case; route conditions and stages read them by that name.
-NULL becomes JSON `null` (the attribute is treated as absent).
+A view may have other columns. Those listed in the view's feed class (`Attributes`, each with its
+kind) are attributes of the document; columns not listed are not read. The service stores the
+attributes as a JSON object, key = column name in lower case; route conditions and stages read them
+by that name. NULL becomes JSON `null` (the attribute is treated as absent).
 
-| Column type | JSON value |
-|---|---|
-| `VARCHAR2`, `NVARCHAR2`, `CHAR`, `NCHAR`, `CLOB`, `NCLOB` | string |
-| `NUMBER`, `FLOAT` | number (more than 28 significant digits are rounded) |
-| `BINARY_FLOAT`, `BINARY_DOUBLE` | number (`NaN`, `Inf` as a string) |
-| `DATE` | string `yyyy-MM-ddTHH:mm:ss`, no time zone |
-| `TIMESTAMP` | string `yyyy-MM-ddTHH:mm:ss[.fffffff]`, no time zone |
-| `TIMESTAMP WITH [LOCAL] TIME ZONE` | string in UTC, `yyyy-MM-ddTHH:mm:ss[.fffffff]Z` |
+| Attribute kind (`FeedAttribute.…`) | Column type | JSON value |
+|---|---|---|
+| `String` | `VARCHAR2`, `NVARCHAR2`, `CHAR`, `NCHAR`, `CLOB`, `NCLOB` | string |
+| `Number` | `NUMBER`, `FLOAT` | number (more than 28 significant digits are rounded) |
+| `BinaryNumber` | `BINARY_FLOAT`, `BINARY_DOUBLE` | number (`NaN`, `Inf` as a string) |
+| `Date` | `DATE` | string `yyyy-MM-ddTHH:mm:ss`, no time zone |
+| `Timestamp` | `TIMESTAMP` | string `yyyy-MM-ddTHH:mm:ss[.fffffff]`, no time zone |
+| `TimestampWithTimeZone` | `TIMESTAMP WITH [LOCAL] TIME ZONE` | string in UTC, `yyyy-MM-ddTHH:mm:ss[.fffffff]Z` |
 
-Any other column type (`BLOB`, `RAW`, `LONG`, `XMLTYPE`, intervals, …) is not supported: the view
-is reported as not matching the contract and is not read until fixed. The service reads the column
-list of a view once (from `ALL_TAB_COLUMNS`) and expects it not to change while the service runs.
+Other column types (`BLOB`, `RAW`, `LONG`, `XMLTYPE`, intervals, …) cannot be attributes. Renaming or
+removing a listed column (or a base column) is a contract change: reading the view fails with an
+Oracle error until the feed class is updated.
 
 ### Guarantees
 
@@ -60,18 +63,20 @@ list of a view once (from `ALL_TAB_COLUMNS`) and expects it not to change while 
 - Rows never disappear and never change once visible.
 - A row becomes visible only after the document is complete (committed).
 
-Each view is read page by page ordered by `(created_at, doc_type, doc_id)`, starting from the latest
-`created_at` the service already knows **from that view** minus a lookback window
-(`Router:DiscoveryLookback`), and documents it already has are skipped. Filtering by `created_at`
-should therefore be efficient (index on the underlying table). A view the service has never read
-before is read from the beginning.
+On each poll the service reads the first rows of each view ordered by `(created_at, doc_type, doc_id)`,
+at most a batch (`Engine:DiscoveryBatchSize`), without paging. It then skips rows of document types
+without a route on that view, rows older than the latest `created_at` it already knows **from that
+view** minus a lookback window (`Router:DiscoveryLookback`), and documents it already has. Skipped
+rows still take room in the batch: if the first rows of a view are all skipped, newer rows are not
+reached. Ordering by `created_at` should be efficient (index on the underlying table).
 
 ## Write-back procedures
 
 Every incoming document view has one procedure that receives the result of signing: it sets the status of
 the document in the source system and stores the signature. The service calls it at the final stage of a
-route (`OracleWriteBackStage`), once the signature has been obtained and stored on the service side. The
-procedure name is set by the route; all procedures have the same parameters:
+route (`WriteBackStage`, executed by the view's feed), once the signature has been obtained and stored on
+the service side. The procedure name is set by the feed class of the view; all procedures have the same
+parameters:
 
 ```sql
 PROCEDURE <name>(

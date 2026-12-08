@@ -75,40 +75,30 @@ public class RouteRegistryTests
     }
 
     [Fact]
-    public void Groups_document_types_by_source_view_ignoring_case()
+    public void Groups_document_types_by_feed()
     {
         var registry = new RouteRegistry(
         [
-            new ViewRoute("contract", "SIGN_CONTRACT_V"),
-            new ViewRoute("addendum", "sign_contract_v"),
-            new ViewRoute("invoice", "sign_invoice_v"),
+            new FeedRoute<ContractFeed>("contract"),
+            new FeedRoute<ContractFeed>("addendum"),
+            new FeedRoute<InvoiceFeed>("invoice"),
         ]);
 
-        Assert.Equal(["sign_contract_v", "sign_invoice_v"], registry.DocTypesBySourceView.Keys);
-        Assert.Equal(["addendum", "contract"], registry.DocTypesBySourceView["sign_contract_v"]);
-        Assert.Equal(["invoice"], registry.DocTypesBySourceView["sign_invoice_v"]);
-        Assert.Equal("sign_contract_v", registry.FindLatest("contract")?.SourceView);
+        Assert.Equal([typeof(ContractFeed), typeof(InvoiceFeed)], registry.DocTypesByFeed.Keys);
+        Assert.Equal(["addendum", "contract"], registry.DocTypesByFeed[typeof(ContractFeed)]);
+        Assert.Equal(["invoice"], registry.DocTypesByFeed[typeof(InvoiceFeed)]);
+        Assert.Equal(typeof(ContractFeed), registry.FindLatest("contract")?.FeedType);
     }
 
-    [Theory]
-    [InlineData("")]
-    [InlineData("schema.view")]
-    [InlineData("view; DROP TABLE x")]
-    [InlineData("\"quoted\"")]
-    [InlineData("1view")]
-    public void Rejects_source_view_that_is_not_a_plain_identifier(string view)
-    {
-        var ex = Assert.Throws<RouteDefinitionException>(() => new RouteRegistry([new ViewRoute("contract", view)]));
-
-        Assert.Contains(ex.Errors, e => e.Contains("must be an unquoted database identifier"));
-    }
-
-    private sealed class ViewRoute(string code, string view) : SigningRoute
+    private sealed class FeedRoute<TFeed>(string code) : SigningRoute<TFeed>
+        where TFeed : Core.Discovery.IIncomingDocFeed
     {
         public override string Code => code;
 
-        public override string SourceView => view;
-
         public override IReadOnlyList<RouteVersion> Versions { get; } = [V(1)];
     }
+
+    private sealed class ContractFeed() : FakeFeedBase("sign_contract_v");
+
+    private sealed class InvoiceFeed() : FakeFeedBase("sign_invoice_v");
 }

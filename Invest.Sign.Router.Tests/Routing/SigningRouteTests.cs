@@ -1,3 +1,4 @@
+using Invest.Sign.Router.Core.Discovery;
 using Invest.Sign.Router.Core.Model;
 using Invest.Sign.Router.Core.Routing;
 using Invest.Sign.Router.Tests.Fakes;
@@ -165,11 +166,50 @@ public class SigningRouteTests
         Assert.Contains("Route 'contract' (BrokenRoute)", ex.Message);
     }
 
-    private sealed class ContractRoute : SigningRoute
+    [Fact]
+    public void Route_is_bound_to_its_feed_and_write_back_runs_on_it()
+    {
+        var route = Assert.Single(new WriteBackRoute().Build());
+
+        Assert.Equal(typeof(TestFeed), route.FeedType);
+        var writeBack = route.Stages[1];
+        Assert.Equal(typeof(TestFeed), writeBack.HandlerType);
+        Assert.Equal(new FeedWriteBackSettings("legal", "APPROVED"), writeBack.Settings);
+        Assert.Null(writeBack.Timeout);
+    }
+
+    [Fact]
+    public void Write_back_must_follow_the_stage_that_stored_the_signature()
+    {
+        var ex = Assert.Throws<RouteDefinitionException>(() => new MisplacedWriteBackRoute().Build());
+
+        Assert.Contains(ex.Errors, e => e.Contains("stage 'write-back': input stage 'legal' must precede it"));
+    }
+
+    private class WriteBackRoute : SigningRoute<TestFeed>
     {
         public override string Code => "contract";
 
-        public override string SourceView => "sign_contract_v";
+        public override IReadOnlyList<RouteVersion> Versions => [new(1, new LegalStage(), new WriteBack())];
+
+        protected sealed class WriteBack : WriteBackStage
+        {
+            public override string Key => "write-back";
+
+            protected override string SignatureStage => "legal";
+
+            protected override string Status => "APPROVED";
+        }
+    }
+
+    private sealed class MisplacedWriteBackRoute : WriteBackRoute
+    {
+        public override IReadOnlyList<RouteVersion> Versions => [new(1, new WriteBack(), new LegalStage())];
+    }
+
+    private sealed class ContractRoute : SigningRoute<TestFeed>
+    {
+        public override string Code => "contract";
 
         // Порядок объявления не важен: определения возвращаются по возрастанию версии.
         public override IReadOnlyList<RouteVersion> Versions { get; } =
@@ -179,11 +219,9 @@ public class SigningRouteTests
         ];
     }
 
-    private sealed class BrokenRoute : SigningRoute
+    private sealed class BrokenRoute : SigningRoute<TestFeed>
     {
         public override string Code => "contract";
-
-        public override string SourceView => "sign_contract_v";
 
         public override IReadOnlyList<RouteVersion> Versions { get; } =
         [
