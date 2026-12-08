@@ -32,3 +32,18 @@ CREATE TABLE stub_contract (
 );
 
 CREATE INDEX stub_contract_created_ix ON stub_contract (created_at);
+
+-- Результаты подписания, которые сервис передаёт процедурами записи (003_stub_procedures.sql).
+CREATE TABLE stub_signature_result (
+    doc_type          VARCHAR2(100 CHAR)  NOT NULL,
+    doc_id            VARCHAR2(200 CHAR)  NOT NULL,
+    source            VARCHAR2(30 CHAR)   NOT NULL,
+    status            VARCHAR2(30 CHAR)   NOT NULL,
+    signature         BLOB                NOT NULL,
+    signature_name    VARCHAR2(1000 CHAR) NOT NULL,
+    signature_sha256  VARCHAR2(64 CHAR)   NOT NULL,
+    request_id        VARCHAR2(64 CHAR)   NOT NULL,
+    calls             NUMBER(10)          DEFAULT 1 NOT NULL,
+    updated_at        TIMESTAMP WITH TIME ZONE DEFAULT SYSTIMESTAMP NOT NULL,
+    CONSTRAINT stub_signature_result_pk PRIMARY KEY (doc_type, doc_id)
+);

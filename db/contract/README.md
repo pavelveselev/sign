@@ -1,8 +1,8 @@
 # External contract: source system ↔ signing router service
 
 This document specifies the database objects the signing router service (`Invest.Sign.Router`)
-uses in the external Oracle schema. The service only **reads** from Oracle: it uses the views
-listed here and writes nothing.
+uses in the external Oracle schema. The service reads the incoming document views and calls the
+write-back procedures listed here; it has no tables of its own in Oracle and writes nothing else.
 
 - The external schema name is a service configuration parameter (`Oracle:ExternalSchema`). The service
   always qualifies object names with it, so no synonyms are needed.
@@ -20,6 +20,8 @@ ignored.
 |---|---|---|
 | `sign_incoming_document_v` | view | `SELECT` |
 | other views named by routes | view | `SELECT` |
+| `sign_document_set_signed` | procedure | `EXECUTE` |
+| one write-back procedure per view, named by routes | procedure | `EXECUTE` |
 
 ### Base columns
 
@@ -64,9 +66,40 @@ Each view is read page by page ordered by `(created_at, doc_type, doc_id)`, star
 should therefore be efficient (index on the underlying table). A view the service has never read
 before is read from the beginning.
 
+## Write-back procedures
+
+Every incoming document view has one procedure that receives the result of signing: it sets the status of
+the document in the source system and stores the signature. The service calls it at the final stage of a
+route (`OracleWriteBackStage`), once the signature has been obtained and stored on the service side. The
+procedure name is set by the route; all procedures have the same parameters:
+
+```sql
+PROCEDURE <name>(
+    p_doc_id           IN VARCHAR2,  -- doc_id from the view (a NUMBER id comes as its decimal string)
+    p_doc_type         IN VARCHAR2,  -- doc_type from the view
+    p_status           IN VARCHAR2,  -- status to set; SIGNED
+    p_signature        IN BLOB,      -- signature file content
+    p_signature_name   IN VARCHAR2,  -- signature file name, e.g. doc.pdf.sig
+    p_signature_sha256 IN VARCHAR2,  -- SHA-256 of the signature, lower-case hex
+    p_request_id       IN VARCHAR2   -- id of the service request, unique per stage
+);
+```
+
+The service passes arguments by name (`p_doc_id => ...`), so the order of the parameters does not matter.
+
+Requirements:
+
+- **Idempotent.** The call may be repeated with the same arguments (the service retries a step after a
+  failure, also when the call has already been committed). A repeated call for the same
+  `(p_doc_type, p_doc_id)` must succeed and must not duplicate the signature.
+- **No `COMMIT` or `ROLLBACK` inside.** The service calls the procedure in its own transaction and commits it.
+- An exception means a technical error: the service retries the call with a growing delay and, after
+  `Engine:MaxAttempts` failures in a row, finishes the route with `ATTEMPTS_EXHAUSTED`.
+
 ## Grants
 
 ```sql
-GRANT SELECT ON <external_schema>.sign_incoming_document_v TO <service_account>;
--- and the same for every other incoming document view
+GRANT SELECT  ON <external_schema>.sign_incoming_document_v TO <service_account>;
+GRANT EXECUTE ON <external_schema>.sign_document_set_signed TO <service_account>;
+-- and the same for every other incoming document view and its write-back procedure
 ```

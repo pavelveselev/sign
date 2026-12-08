@@ -14,7 +14,8 @@ public static class RouterServiceCollectionExtensions
 {
     /// <summary>
     /// Регистрирует движок маршрутов и цикл тактов. Состояние документов, история статусов и подписи — в Postgres;
-    /// Oracle — только источник новых документов (вьюха входящих). По умолчанию подключены этапы подписания через каталоги.
+    /// Oracle — источник новых документов (вьюхи входящих) и получатель результата (процедуры записи, этап
+    /// <see cref="OracleWriteBackStage"/>). По умолчанию подключены этапы подписания через каталоги и записи в Oracle.
     /// </summary>
     /// <param name="routes">Классы маршрутов, по одному на тип документа; по умолчанию — <see cref="DefaultRoutes.All"/>.</param>
     public static IServiceCollection AddSigningRouter(
@@ -42,6 +43,7 @@ public static class RouterServiceCollectionExtensions
         services.AddSingleton<IDocumentDbContextFactory>(sp => sp.GetRequiredService<PostgresUnitOfWorkFactory>());
         services.AddSingleton<DocumentStatusReader>();
         services.AddSingleton<DocumentStatusService>();
+        services.AddSingleton<IStoredSignatures>(sp => new PostgresStoredSignatures(sp.GetRequiredService<IDocumentDbContextFactory>()));
 
         // Новые документы: по ленте на каждую вьюху, на которую ссылаются маршруты (только типы этих маршрутов),
         // минус документы, уже известные базе состояния. Водяной знак — свой у каждой вьюхи.
@@ -61,6 +63,8 @@ public static class RouterServiceCollectionExtensions
         // Обработчики этапов регистрируются под своим конкретным типом: этап ссылается на него через RouteStage<T>.
         // Если маршрут ссылается на незарегистрированный обработчик, движок не создастся и хост не запустится.
         services.AddFileSigningStages();
+        services.AddSingleton(sp => new OracleWriteBackStageHandler(
+            sp.GetRequiredService<IOptions<OracleOptions>>().Value, sp.GetRequiredService<IStoredSignatures>()));
         services.AddSingleton<IStageHandlerResolver>(sp => new ServiceProviderStageHandlerResolver(sp));
 
         services.AddSingleton(sp => new SigningEngine(

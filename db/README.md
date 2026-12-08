@@ -4,10 +4,10 @@
 |---|---|---|
 | `postgres/` | Idempotent script of the Postgres state schema, generated from EF migrations | Postgres DBA |
 | `contract/` | Specification of the external Oracle objects the service uses | — (document) |
-| `stub/` | Stub of the external Oracle side: table, contract view, grant | external schema owner |
+| `stub/` | Stub of the external Oracle side: tables, contract views and procedures, grants | external schema owner |
 
-The service never changes the schema at startup. In Oracle the service only reads the incoming documents view;
-it has no tables of its own there.
+The service never changes the schema at startup. In Oracle the service reads the incoming document views and calls
+the write-back procedures; it has no tables of its own there.
 
 ## Conventions
 
@@ -22,7 +22,7 @@ it has no tables of its own there.
 -- 1. as a DBA: create the external schema and the service account
 CREATE USER sgn_ext     IDENTIFIED BY ... QUOTA UNLIMITED ON users;
 CREATE USER sgn_service IDENTIFIED BY ...;
-GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW TO sgn_ext;
+GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE TO sgn_ext;
 GRANT CREATE SESSION TO sgn_service;
 
 -- 2. as sgn_ext: @stub/001_stub_tables.sql ... @stub/003_stub_grants.sql  (service_schema = SGN_SERVICE)

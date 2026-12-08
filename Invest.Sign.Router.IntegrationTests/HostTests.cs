@@ -72,10 +72,19 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
             Assert.True(File.Exists(Path.Combine(Dir("final"), "doc-1.pdf")));
             Assert.Equal("signature"u8.ToArray(), await pg.ScalarAsync<byte[]>("SELECT content FROM doc_sign.sign_signature"));
 
+            // Последний этап (write-back) передал статус и подпись в Oracle процедурой вьюхи.
+            var written = Assert.Single(await oracle.QueryExternalAsync<(string, string, byte[])>(
+                "SELECT status, signature_name, signature FROM stub_signature_result WHERE doc_type = 'document' AND doc_id = 'doc-1'"));
+            Assert.Equal(("SIGNED", "doc-1.pdf.sig"), (written.Item1, written.Item2));
+            Assert.Equal("signature"u8.ToArray(), written.Item3);
+
             var history = await host.Services.GetRequiredService<DocumentStatusService>().GetStatusHistoryAsync("document", "doc-1");
             Assert.NotNull(history);
             Assert.Equal("COMPLETED", history.Status);
             Assert.Equal("ROUTE_FINISHED", history.History[^1].EventType);
+            Assert.Equal(
+                ["send-to-signing", "wait-signed", "write-back"],
+                history.History.Select(h => h.StageKey).OfType<string>().Distinct());
             Assert.All(history.History, h => Assert.StartsWith("test-replica-", h.Actor));
 
             // То же через HTTP API.

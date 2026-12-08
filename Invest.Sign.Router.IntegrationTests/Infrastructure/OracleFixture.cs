@@ -13,7 +13,8 @@ public sealed class OracleCollection : ICollectionFixture<OracleFixture>
 
 /// <summary>
 /// Oracle в контейнере с двумя схемами: <c>SGN_EXT</c> (заглушка внешней стороны, db/stub) и
-/// <c>SGN_SERVICE</c> — учётная запись сервиса, которая только читает вьюху входящих документов.
+/// <c>SGN_SERVICE</c> — учётная запись сервиса, которая читает вьюхи входящих документов и вызывает
+/// процедуры записи результата.
 /// </summary>
 public sealed class OracleFixture : IAsyncLifetime
 {
@@ -55,7 +56,7 @@ public sealed class OracleFixture : IAsyncLifetime
             {
                 $"CREATE USER {ExternalSchema} IDENTIFIED BY \"{externalPassword}\" QUOTA UNLIMITED ON users",
                 $"CREATE USER {ServiceSchema} IDENTIFIED BY \"{servicePassword}\" QUOTA UNLIMITED ON users",
-                $"GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW TO {ExternalSchema}",
+                $"GRANT CREATE SESSION, CREATE TABLE, CREATE VIEW, CREATE PROCEDURE TO {ExternalSchema}",
                 $"GRANT CREATE SESSION TO {ServiceSchema}",
             })
             {
@@ -96,6 +97,7 @@ public sealed class OracleFixture : IAsyncLifetime
         await using var external = new OracleConnection(ExternalConnectionString);
         await external.ExecuteAsync("DELETE FROM stub_incoming_document");
         await external.ExecuteAsync("DELETE FROM stub_contract");
+        await external.ExecuteAsync("DELETE FROM stub_signature_result");
     }
 
     /// <summary>Выполняет оператор от имени внешней стороны и фиксирует транзакцию.</summary>
@@ -103,6 +105,13 @@ public sealed class OracleFixture : IAsyncLifetime
     {
         await using var connection = new OracleConnection(ExternalConnectionString);
         await connection.ExecuteAsync(sql, parameters);
+    }
+
+    /// <summary>Читает строки от имени внешней стороны.</summary>
+    public async Task<IReadOnlyList<T>> QueryExternalAsync<T>(string sql, object? parameters = null)
+    {
+        await using var connection = new OracleConnection(ExternalConnectionString);
+        return (await connection.QueryAsync<T>(sql, parameters)).ToList();
     }
 
     public Task AddIncomingDocumentAsync(string docId, string docType, string? fileName = null) =>

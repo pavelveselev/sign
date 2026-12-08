@@ -4,3 +4,5 @@
 
 GRANT SELECT ON sign_incoming_document_v TO &&service_schema;
 GRANT SELECT ON sign_contract_v TO &&service_schema;
+GRANT EXECUTE ON sign_document_set_signed TO &&service_schema;
+GRANT EXECUTE ON sign_contract_set_signed TO &&service_schema;

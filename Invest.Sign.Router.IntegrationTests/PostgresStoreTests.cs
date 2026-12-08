@@ -134,6 +134,13 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
         Assert.Equal(("STAGE_ENTERED", "ACTIVE", "sign", "PENDING", "replica-a"),
             (change.EventType, change.Status, change.StageKey, change.StageState, change.Actor));
         Assert.Equal(3L, await db.ScalarAsync<long>("SELECT size_bytes FROM doc_sign.sign_signature"));
+
+        var signatures = new PostgresStoredSignatures(_factory);
+        var signature = await signatures.FindAsync(id, "sign", default);
+        Assert.NotNull(signature);
+        Assert.Equal([1, 2, 3], signature.Content);
+        Assert.Equal(("sign", "doc.pdf.sig", "abc"), (signature.StageKey, signature.SourceRef, signature.Sha256.Trim()));
+        Assert.Null(await signatures.FindAsync(id, "other", default));
         Assert.Null(await new DocumentStatusReader(_factory).GetAsync("document", "missing", default));
     }
 
