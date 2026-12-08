@@ -12,7 +12,7 @@ public interface IRouteInstanceStore
     Task<DateTimeOffset> GetNowAsync(CancellationToken cancellationToken);
 
     /// <summary>
-    /// Вставляет экземпляр маршрута. Возвращает null, если экземпляр с тем же внешним идентификатором документа
+    /// Вставляет экземпляр маршрута. Возвращает null, если экземпляр того же документа (тип и внешний идентификатор)
     /// уже существует (нарушение уникальности): его первой вставила другая реплика.
     /// </summary>
     Task<long?> TryCreateRouteAsync(NewRouteInstance route, CancellationToken cancellationToken);
@@ -54,8 +54,10 @@ public interface IRouteInstanceStore
 }
 
 public sealed record NewRouteInstance(
+    string SourceView,
     string ExternalDocId,
     string DocType,
+    string? FileName,
     string? Attributes,
     string? ContentHash,
     string? RouteCode,

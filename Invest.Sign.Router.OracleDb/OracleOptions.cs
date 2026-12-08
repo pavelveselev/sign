@@ -1,14 +1,14 @@
-using System.Text.RegularExpressions;
+using Invest.Sign.Router.Core.Routing;
 
 namespace Invest.Sign.Router.OracleDb;
 
 /// <summary>Настройки Oracle. Учётные данные берутся из конфигурации/секретов, никогда не из репозитория.</summary>
-public sealed partial class OracleOptions
+public sealed class OracleOptions
 {
     public const string SectionName = "Oracle";
 
     /// <summary>
-    /// Строка подключения ODP.NET. Учётной записи достаточно права <c>SELECT</c> на вьюху входящих документов.
+    /// Строка подключения ODP.NET. Учётной записи достаточно права <c>SELECT</c> на вьюхи входящих документов.
     /// </summary>
     public string ConnectionString { get; set; } = "";
 
@@ -26,7 +26,8 @@ public sealed partial class OracleOptions
             errors.Add($"{nameof(ConnectionString)} is required.");
         }
 
-        if (!IdentifierPattern().IsMatch(ExternalSchema))
+        // Имя схемы подставляется прямо в текст SQL, поэтому ограничено безопасным идентификатором.
+        if (!DatabaseIdentifier.IsValid(ExternalSchema))
         {
             errors.Add($"{nameof(ExternalSchema)} must be an unquoted Oracle identifier, got '{ExternalSchema}'.");
         }
@@ -47,8 +48,4 @@ public sealed partial class OracleOptions
             throw new ArgumentException($"Invalid Oracle options: {string.Join(" ", errors)}");
         }
     }
-
-    // Имя схемы подставляется прямо в текст SQL, поэтому ограничено безопасным идентификатором.
-    [GeneratedRegex("^[A-Za-z][A-Za-z0-9_$#]{0,127}$")]
-    private static partial Regex IdentifierPattern();
 }

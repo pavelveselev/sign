@@ -67,6 +67,8 @@ public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbC
             e.Property(x => x.Id).HasColumnName("id").UseIdentityAlwaysColumn();
             e.Property(x => x.ExternalDocId).HasColumnName("external_doc_id").HasMaxLength(200);
             e.Property(x => x.DocType).HasColumnName("doc_type").HasMaxLength(100);
+            e.Property(x => x.SourceView).HasColumnName("source_view").HasMaxLength(128);
+            e.Property(x => x.FileName).HasColumnName("file_name").HasMaxLength(1000);
             e.Property(x => x.Attributes).HasColumnName("attributes");
             e.Property(x => x.ContentHash).HasColumnName("content_hash").HasMaxLength(200);
             e.Property(x => x.SourceCreatedAt).HasColumnName("source_created_at");
@@ -91,13 +93,14 @@ public sealed class SignDbContext(DbContextOptions<SignDbContext> options) : DbC
             e.Property(x => x.CreatedAt).HasColumnName("created_at").HasDefaultValueSql(DbNow);
             e.Property(x => x.UpdatedAt).HasColumnName("updated_at").HasDefaultValueSql(DbNow);
 
-            e.HasIndex(x => x.ExternalDocId).IsUnique().HasDatabaseName("ux_sign_document_external_doc_id");
+            // Документ — пара (тип, идентификатор): идентификаторы разных типов могут совпадать.
+            e.HasIndex(x => new { x.DocType, x.ExternalDocId }).IsUnique().HasDatabaseName("ux_sign_document_doc");
             e.HasIndex(x => x.CurrentStageId).IsUnique().HasDatabaseName("ux_sign_document_current_stage_id");
             e.HasIndex(x => x.RequestId).IsUnique().HasDatabaseName("ux_sign_document_request_id");
             // Выбор кандидатов: status = 'ACTIVE' AND next_attempt_at <= now.
             e.HasIndex(x => new { x.Status, x.NextAttemptAt }).HasDatabaseName("ix_sign_document_status_next_attempt");
-            // Водяной знак обнаружения: max(source_created_at).
-            e.HasIndex(x => x.SourceCreatedAt).HasDatabaseName("ix_sign_document_source_created_at");
+            // Водяной знак обнаружения: max(source_created_at) по вьюхе.
+            e.HasIndex(x => new { x.SourceView, x.SourceCreatedAt }).HasDatabaseName("ix_sign_document_source_watermark");
         });
 
         modelBuilder.Entity<DocumentStatusHistoryEntity>(e =>

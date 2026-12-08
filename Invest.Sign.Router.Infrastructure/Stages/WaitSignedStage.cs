@@ -12,8 +12,11 @@ public abstract class WaitSignedStage : RouteStage<WaitSignedStageHandler>
     /// <summary>Сколько ждать подписанный файл. У этапа ожидания срок обязателен.</summary>
     public abstract override TimeSpan? Timeout { get; }
 
-    /// <summary>Атрибут документа (ключ JSON <c>attributes</c> из вьюхи) с именем файла.</summary>
-    protected virtual string FileNameAttribute => "file_name";
+    /// <summary>
+    /// Атрибут документа (ключ JSON <c>attributes</c> — дополнительная колонка вьюхи) с именем файла; null — поле
+    /// <see cref="Core.Model.DocumentContext.FileName"/> (базовая колонка <c>file_name</c>).
+    /// </summary>
+    protected virtual string? FileNameAttribute => null;
 
     public sealed override object? Settings => new FileSigningStageSettings(FileNameAttribute);
 }

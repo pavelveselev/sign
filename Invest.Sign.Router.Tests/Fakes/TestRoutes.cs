@@ -6,7 +6,12 @@ namespace Invest.Sign.Router.Tests.Fakes;
 /// <summary>Маршрут для тестов: код и версии задаются в конструкторе.</summary>
 public sealed class TestRoute(string code, params IReadOnlyList<RouteVersion> versions) : SigningRoute
 {
+    /// <summary>Вьюха, из которой тестовые маршруты берут документы.</summary>
+    public const string View = "test_v";
+
     public override string Code => code;
+
+    public override string SourceView => View;
 
     public override IReadOnlyList<RouteVersion> Versions => versions;
 }

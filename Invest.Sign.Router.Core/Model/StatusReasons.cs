@@ -6,6 +6,9 @@ public static class StatusReasons
     /// <summary>Для типа документа не зарегистрирован маршрут.</summary>
     public const string UnknownDocType = "UNKNOWN_DOC_TYPE";
 
+    /// <summary>Документ прочитан не из той вьюхи, на которую рассчитан маршрут его типа.</summary>
+    public const string SourceViewMismatch = "SOURCE_VIEW_MISMATCH";
+
     /// <summary>Версия маршрута, зафиксированная в экземпляре, больше отсутствует в реестре.</summary>
     public const string RouteNotFound = "ROUTE_NOT_FOUND";
 

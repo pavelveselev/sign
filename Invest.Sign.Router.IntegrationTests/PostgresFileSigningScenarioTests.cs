@@ -19,6 +19,8 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
     {
         public override string Code => "document";
 
+        public override string SourceView => "sign_incoming_document_v";
+
         public override IReadOnlyList<RouteVersion> Versions { get; } = [new(1, new SendStage(), new WaitStage())];
 
         private sealed class SendStage : SendToSigningStage
@@ -82,7 +84,7 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
         Directory.CreateDirectory(_dirs.SourceDirectory);
         await File.WriteAllTextAsync(Path.Combine(_dirs.SourceDirectory, "doc.pdf"), "original");
         _incoming.Documents.Add(new IncomingDocument(
-            "doc-1", "document", """{"file_name":"doc.pdf"}""", null, DateTimeOffset.UtcNow));
+            "sign_incoming_document_v", "doc-1", "document", "doc.pdf", null, null, DateTimeOffset.UtcNow));
 
         var discovery = await _engine.DiscoverAsync(default);
         Assert.Equal(1, discovery.Created);
@@ -116,7 +118,7 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
         Assert.Equal(Convert.ToHexStringLower(SHA256.HashData(signature)),
             await db.ScalarAsync<string>("SELECT sha256 FROM doc_sign.sign_signature"));
 
-        var history = await new DocumentStatusReader(_factory).GetAsync("doc-1", default);
+        var history = await new DocumentStatusReader(_factory).GetAsync("document", "doc-1", default);
         Assert.NotNull(history);
         Assert.Equal(("COMPLETED", "wait", "DONE"), (history.Status, history.StageKey, history.StageState));
         Assert.Equal(
@@ -136,7 +138,7 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
     [PostgresFact]
     public async Task Rediscovery_does_not_create_the_document_twice()
     {
-        _incoming.Documents.Add(new IncomingDocument("doc-1", "document", null, null, DateTimeOffset.UtcNow));
+        _incoming.Documents.Add(new IncomingDocument("sign_incoming_document_v", "doc-1", "document", null, null, null, DateTimeOffset.UtcNow));
 
         Assert.Equal(1, (await _engine.DiscoverAsync(default)).Created);
         var second = await _engine.DiscoverAsync(default);
@@ -154,8 +156,8 @@ public sealed class PostgresFileSigningScenarioTests(PostgresFixture db) : IAsyn
     {
         public List<IncomingDocument> Documents { get; } = [];
 
-        public Task<IReadOnlyList<IncomingDocument>> GetNewAsync(int limit, CancellationToken cancellationToken) =>
-            Task.FromResult<IReadOnlyList<IncomingDocument>>(Documents.Take(limit).ToList());
+        public Task<IncomingDocumentBatch> GetNewAsync(int limit, CancellationToken cancellationToken) =>
+            Task.FromResult(IncomingDocumentBatch.Of(Documents.Take(limit).ToList()));
     }
 
     private sealed class NoFiles : ISignedFileSource

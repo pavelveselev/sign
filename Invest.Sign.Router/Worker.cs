@@ -79,14 +79,14 @@ public sealed class Worker(
     private void LogTick(TickResult tick)
     {
         var discovery = tick.Discovery;
-        if (discovery.SourceError is { } sourceError)
+        foreach (var (source, error) in discovery.SourceErrors)
         {
-            logger.LogError(sourceError, "Reading incoming documents failed");
+            logger.LogError(error, "Reading incoming documents from {SourceView} failed", source);
         }
 
-        foreach (var (docId, error) in discovery.Errors)
+        foreach (var (docType, docId, error) in discovery.Errors)
         {
-            logger.LogError(error, "Creating route instance for document {DocId} failed", docId);
+            logger.LogError(error, "Creating route instance for document {DocType}/{DocId} failed", docType, docId);
         }
 
         if (discovery.Created > 0)

@@ -90,11 +90,12 @@ public sealed class OracleFixture : IAsyncLifetime
         }
     }
 
-    /// <summary>Удаляет все строки из таблицы заглушки.</summary>
+    /// <summary>Удаляет все строки из таблиц заглушки.</summary>
     public async Task ResetAsync()
     {
         await using var external = new OracleConnection(ExternalConnectionString);
         await external.ExecuteAsync("DELETE FROM stub_incoming_document");
+        await external.ExecuteAsync("DELETE FROM stub_contract");
     }
 
     /// <summary>Выполняет оператор от имени внешней стороны и фиксирует транзакцию.</summary>
@@ -104,10 +105,10 @@ public sealed class OracleFixture : IAsyncLifetime
         await connection.ExecuteAsync(sql, parameters);
     }
 
-    public Task AddIncomingDocumentAsync(string docId, string docType, string? attributes = null) =>
+    public Task AddIncomingDocumentAsync(string docId, string docType, string? fileName = null) =>
         ExecuteExternalAsync(
-            "INSERT INTO stub_incoming_document (doc_id, doc_type, attributes) VALUES (:docId, :docType, :attributes)",
-            new { docId, docType, attributes });
+            "INSERT INTO stub_incoming_document (doc_id, doc_type, file_name) VALUES (:docId, :docType, :fileName)",
+            new { docId, docType, fileName });
 
     private static string NewPassword() => "P" + Guid.NewGuid().ToString("N")[..20];
 

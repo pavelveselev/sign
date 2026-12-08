@@ -415,6 +415,36 @@ public class EngineScenarioTests
         Assert.Empty((await _h.Engine.DiscoverAsync(CancellationToken.None)).Errors);
     }
 
+    [Fact]
+    public async Task Document_from_another_view_than_its_route_creates_failed_instance()
+    {
+        _h.Incoming.Add("doc-1", "two-stage", sourceView: "other_v");
+
+        await _h.Engine.DiscoverAsync(CancellationToken.None);
+
+        var route = Db.RouteByDoc("doc-1");
+        Assert.Equal(RouteStatus.Failed, route.Status);
+        Assert.Equal(StatusReasons.SourceViewMismatch, route.StatusReason);
+        Assert.Equal("other_v", route.SourceView);
+        Assert.Null(route.RouteCode);
+    }
+
+    [Fact]
+    public async Task Same_id_in_two_document_types_creates_two_instances()
+    {
+        _h.Incoming.Add("1", "two-stage", fileName: "a.pdf");
+        _h.Incoming.Add("1", "conditional", """{"amount":1}""");
+
+        var result = await _h.Engine.DiscoverAsync(CancellationToken.None);
+
+        Assert.Equal(2, result.Created);
+        var routes = Db.Routes.Values.OrderBy(r => r.Id).ToList();
+        Assert.Equal(["two-stage", "conditional"], routes.Select(r => r.DocType));
+        Assert.Equal("a.pdf", routes[0].FileName);
+        Assert.Equal("a.pdf", routes[0].ToDocumentContext().FileName);
+        Assert.Equal(TestRoute.View, routes[0].SourceView);
+    }
+
     // ---- 12. Отсутствующий файл повторяется; несовпадение хеша завершает маршрут без повторов. ----
 
     [Fact]
@@ -565,7 +595,7 @@ public class EngineScenarioTests
 
         var tick = await engine.TickAsync(CancellationToken.None);
 
-        Assert.IsType<IOException>(tick.Discovery.SourceError);
+        Assert.IsType<IOException>(Assert.Single(tick.Discovery.SourceErrors).Error);
         Assert.Equal(id, Assert.Single(tick.Steps).RouteId);
     }
 
@@ -609,7 +639,7 @@ public class EngineScenarioTests
 
     private sealed class ThrowingSource : IIncomingDocumentSource
     {
-        public Task<IReadOnlyList<IncomingDocument>> GetNewAsync(int limit, CancellationToken cancellationToken) =>
+        public Task<IncomingDocumentBatch> GetNewAsync(int limit, CancellationToken cancellationToken) =>
             throw new IOException("view unavailable");
     }
 }

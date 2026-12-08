@@ -28,6 +28,8 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .Annotation("Npgsql:ValueGenerationStrategy", NpgsqlValueGenerationStrategy.IdentityAlwaysColumn),
                     external_doc_id = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: false),
                     doc_type = table.Column<string>(type: "character varying(100)", maxLength: 100, nullable: false),
+                    source_view = table.Column<string>(type: "character varying(128)", maxLength: 128, nullable: false),
+                    file_name = table.Column<string>(type: "character varying(1000)", maxLength: 1000, nullable: true),
                     attributes = table.Column<string>(type: "text", nullable: true),
                     content_hash = table.Column<string>(type: "character varying(200)", maxLength: 200, nullable: true),
                     source_created_at = table.Column<DateTimeOffset>(type: "timestamp with time zone", nullable: true),
@@ -119,10 +121,10 @@ namespace Invest.Sign.Router.PosDb.Migrations
                 });
 
             migrationBuilder.CreateIndex(
-                name: "ix_sign_document_source_created_at",
+                name: "ix_sign_document_source_watermark",
                 schema: "doc_sign",
                 table: "sign_document",
-                column: "source_created_at");
+                columns: new[] { "source_view", "source_created_at" });
 
             migrationBuilder.CreateIndex(
                 name: "ix_sign_document_status_next_attempt",
@@ -138,10 +140,10 @@ namespace Invest.Sign.Router.PosDb.Migrations
                 unique: true);
 
             migrationBuilder.CreateIndex(
-                name: "ux_sign_document_external_doc_id",
+                name: "ux_sign_document_doc",
                 schema: "doc_sign",
                 table: "sign_document",
-                column: "external_doc_id",
+                columns: new[] { "doc_type", "external_doc_id" },
                 unique: true);
 
             migrationBuilder.CreateIndex(

@@ -1,3 +1,5 @@
+using Invest.Sign.Router.Core.Abstractions;
+
 namespace Invest.Sign.Router.Core.Engine;
 
 public enum StepOutcome
@@ -22,14 +24,14 @@ public enum StepOutcome
 public sealed record StepResult(long RouteId, StepOutcome Outcome, Exception? Error = null);
 
 /// <summary>
-/// Результат фазы обнаружения. <see cref="SourceError"/> заполняется, если входящие документы не удалось прочитать;
-/// <see cref="Errors"/> перечисляет документы, которые не удалось вставить.
+/// Результат фазы обнаружения. <see cref="SourceErrors"/> перечисляет вьюхи, которые не удалось прочитать;
+/// <see cref="Errors"/> — документы, которые не удалось вставить.
 /// </summary>
 public sealed record DiscoveryResult(
     int Created,
     int AlreadyExisting,
-    IReadOnlyList<(string DocId, Exception Error)> Errors,
-    Exception? SourceError = null);
+    IReadOnlyList<(string DocType, string DocId, Exception Error)> Errors,
+    IReadOnlyList<IncomingSourceFailure> SourceErrors);
 
 /// <summary>Результат одного такта.</summary>
 public sealed record TickResult(DiscoveryResult Discovery, IReadOnlyList<StepResult> Steps);

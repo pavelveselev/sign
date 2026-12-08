@@ -52,7 +52,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
         {
             Directory.CreateDirectory(Dir("source"));
             await File.WriteAllTextAsync(Path.Combine(Dir("source"), "doc-1.pdf"), "original");
-            await oracle.AddIncomingDocumentAsync("doc-1", "document", """{"file_name":"doc-1.pdf"}""");
+            await oracle.AddIncomingDocumentAsync("doc-1", "document", "doc-1.pdf");
 
             // Сервис переместил файл на подписание.
             await WaitForAsync(() => Task.FromResult<object?>(
@@ -72,7 +72,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
             Assert.True(File.Exists(Path.Combine(Dir("final"), "doc-1.pdf")));
             Assert.Equal("signature"u8.ToArray(), await pg.ScalarAsync<byte[]>("SELECT content FROM doc_sign.sign_signature"));
 
-            var history = await host.Services.GetRequiredService<DocumentStatusService>().GetStatusHistoryAsync("doc-1");
+            var history = await host.Services.GetRequiredService<DocumentStatusService>().GetStatusHistoryAsync("document", "doc-1");
             Assert.NotNull(history);
             Assert.Equal("COMPLETED", history.Status);
             Assert.Equal("ROUTE_FINISHED", history.History[^1].EventType);
@@ -80,7 +80,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
 
             // То же через HTTP API.
             using var client = Client(host);
-            using var response = await client.GetAsync("/api/documents/doc-1/status-history");
+            using var response = await client.GetAsync("/api/documents/document/doc-1/status-history");
             Assert.Equal(HttpStatusCode.OK, response.StatusCode);
             using var json = JsonDocument.Parse(await response.Content.ReadAsStringAsync());
             var root = json.RootElement;
@@ -90,7 +90,7 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
             Assert.Equal("ROUTE_FINISHED", last.GetProperty("eventType").GetString());
             Assert.Equal("COMPLETED", last.GetProperty("payload").GetProperty("status").GetString());
 
-            using var missing = await client.GetAsync("/api/documents/unknown/status-history");
+            using var missing = await client.GetAsync("/api/documents/subscription/doc-1/status-history");
             Assert.Equal(HttpStatusCode.NotFound, missing.StatusCode);
         }
         finally
@@ -116,6 +116,9 @@ public sealed class HostTests(OracleFixture oracle, PostgresFixture pg) : IClass
     private sealed class SubscriptionRoute : SigningRoute
     {
         public override string Code => "subscription";
+
+        // Та же вьюха, что у маршрута документа: одну вьюху читают несколько маршрутов.
+        public override string SourceView => "sign_incoming_document_v";
 
         public override IReadOnlyList<RouteVersion> Versions { get; } =
             [new(1, new ManualStage(), new SubmitStage(), new WaitStage())];

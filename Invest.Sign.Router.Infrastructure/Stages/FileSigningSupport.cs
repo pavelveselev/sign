@@ -6,11 +6,12 @@ namespace Invest.Sign.Router.Infrastructure.Stages;
 
 /// <summary>Настройки этапов подписания через каталоги.</summary>
 /// <param name="FileNameAttribute">
-/// Атрибут документа с файлом: либо только имя (файл ищется в <see cref="FileSigningOptions.SourceDirectory"/>), либо
-/// полный путь, например <c>\\share\path\doc.pdf</c> (файл берётся по этому пути). В каталогах подписания файл лежит
-/// под своим именем.
+/// Откуда взять файл документа: null — поле <see cref="DocumentContext.FileName"/> (базовая колонка вьюхи
+/// <c>file_name</c>), иначе — атрибут документа с этим именем. Значение — либо только имя (файл ищется в
+/// <see cref="FileSigningOptions.SourceDirectory"/>), либо полный путь, например <c>\\share\path\doc.pdf</c> (файл
+/// берётся по этому пути). В каталогах подписания файл лежит под своим именем.
 /// </param>
-public sealed record FileSigningStageSettings(string FileNameAttribute = "file_name");
+public sealed record FileSigningStageSettings(string? FileNameAttribute = null);
 
 /// <summary>Общее для этапов подписания через каталоги: имя файла документа, тайм-аут операций, проверка настроек.</summary>
 internal static class FileSigningSupport
@@ -26,8 +27,8 @@ internal static class FileSigningSupport
 
     public static IReadOnlyList<string> ValidateSettings(object? settings) => settings switch
     {
-        FileSigningStageSettings { FileNameAttribute: var a } when string.IsNullOrWhiteSpace(a) =>
-            ["file name attribute must not be empty"],
+        FileSigningStageSettings { FileNameAttribute: { } a } when string.IsNullOrWhiteSpace(a) =>
+            ["file name attribute must be null or not empty"],
         FileSigningStageSettings => [],
         _ => [$"expected {nameof(FileSigningStageSettings)}, got {settings?.GetType().Name ?? "null"}"],
     };
@@ -71,14 +72,26 @@ internal static class FileSigningSupport
         failure = null!;
 
         string? raw;
-        try
+        if (settings.FileNameAttribute is null)
         {
-            raw = stage.Document.GetString(settings.FileNameAttribute);
+            raw = stage.Document.FileName;
+            if (raw is null)
+            {
+                failure = new StageOutcome.Failed($"Document '{stage.Document.ExternalDocId}' has no file name.");
+                return false;
+            }
         }
-        catch (DocumentAttributeException ex)
+        else
         {
-            failure = new StageOutcome.Failed(ex.Message);
-            return false;
+            try
+            {
+                raw = stage.Document.GetString(settings.FileNameAttribute);
+            }
+            catch (DocumentAttributeException ex)
+            {
+                failure = new StageOutcome.Failed(ex.Message);
+                return false;
+            }
         }
 
         // Во вьюхе имя может лежать с полным путём (\\share\path\doc.pdf). Разделители обоих видов — независимо от ОС,

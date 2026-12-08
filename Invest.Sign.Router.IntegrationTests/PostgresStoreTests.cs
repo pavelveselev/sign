@@ -48,6 +48,37 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
     }
 
     [PostgresFact]
+    public async Task Same_id_of_another_type_is_a_separate_document()
+    {
+        await using (var uow = await _factory.BeginAsync(default))
+        {
+            var now = await uow.Store.GetNowAsync(default);
+            Assert.NotNull(await uow.Store.TryCreateRouteAsync(NewRoute("1", now), default));
+            Assert.NotNull(await uow.Store.TryCreateRouteAsync(NewRoute("1", now, docType: "invoice"), default));
+            Assert.Null(await uow.Store.TryCreateRouteAsync(NewRoute("1", now, docType: "invoice"), default));
+            await uow.CommitAsync(default);
+        }
+
+        var reader = new DocumentStatusReader(_factory);
+        Assert.Equal("invoice", (await reader.GetAsync("invoice", "1", default))?.DocType);
+        Assert.Equal("document", (await reader.GetAsync("document", "1", default))?.DocType);
+        Assert.Null(await reader.GetAsync("contract", "1", default));
+    }
+
+    [PostgresFact]
+    public async Task Route_keeps_source_view_and_file_name()
+    {
+        var id = await CreateAsync("doc-1");
+
+        await using var uow = await _factory.BeginAsync(default);
+        var route = (await uow.Store.GetRouteAsync(id, default))!;
+
+        Assert.Equal(("view_a", "doc.pdf"), (route.SourceView, route.FileName));
+        Assert.Equal("doc.pdf", route.ToDocumentContext().FileName);
+        Assert.Equal(1m, route.ToDocumentContext().GetDecimal("amount"));
+    }
+
+    [PostgresFact]
     public async Task Only_one_of_two_connections_acquires_the_lease()
     {
         var id = await CreateAsync("doc-1");
@@ -95,7 +126,7 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
             await uow.CommitAsync(default);
         }
 
-        var history = await new DocumentStatusReader(_factory).GetAsync("doc-1", default);
+        var history = await new DocumentStatusReader(_factory).GetAsync("document", "doc-1", default);
 
         Assert.NotNull(history);
         Assert.Equal(("ACTIVE", "sign", "PENDING"), (history.Status, history.StageKey, history.StageState));
@@ -103,33 +134,47 @@ public sealed class PostgresStoreTests(PostgresFixture db) : IAsyncLifetime
         Assert.Equal(("STAGE_ENTERED", "ACTIVE", "sign", "PENDING", "replica-a"),
             (change.EventType, change.Status, change.StageKey, change.StageState, change.Actor));
         Assert.Equal(3L, await db.ScalarAsync<long>("SELECT size_bytes FROM doc_sign.sign_signature"));
-        Assert.Null(await new DocumentStatusReader(_factory).GetAsync("missing", default));
+        Assert.Null(await new DocumentStatusReader(_factory).GetAsync("document", "missing", default));
     }
 
     [PostgresFact]
-    public async Task Known_documents_report_watermark_and_existing_ids()
+    public async Task Known_documents_report_watermark_per_view_and_existing_keys()
     {
         var known = new PostgresKnownDocuments(_factory);
-        Assert.Null(await known.GetWatermarkAsync(default));
+        Assert.Null(await known.GetWatermarkAsync("view_a", default));
 
         var t = new DateTimeOffset(2026, 11, 1, 10, 0, 0, TimeSpan.Zero);
         await CreateAsync("doc-1", t);
         await CreateAsync("doc-2", t.AddMinutes(5));
+        await CreateAsync("doc-9", t.AddDays(3), sourceView: "view_b", docType: "invoice");
 
-        Assert.Equal(t.AddMinutes(5), await known.GetWatermarkAsync(default));
-        Assert.Equal(["doc-2"], await known.FindKnownAsync(["doc-2", "doc-3"], default));
+        Assert.Equal(t.AddMinutes(5), await known.GetWatermarkAsync("view_a", default));
+        Assert.Equal(t.AddDays(3), await known.GetWatermarkAsync("view_b", default));
+        Assert.Null(await known.GetWatermarkAsync("view_c", default));
+
+        // doc-9 известен как invoice, а не как document; doc-2 — как document, а не как invoice.
+        var found = await known.FindKnownAsync(
+            [new("document", "doc-2"), new("document", "doc-3"), new("document", "doc-9"), new("invoice", "doc-2"), new("invoice", "doc-9")],
+            default);
+        Assert.Equal([new("document", "doc-2"), new("invoice", "doc-9")], found.OrderBy(k => k.DocType));
     }
 
-    private async Task<long> CreateAsync(string docId, DateTimeOffset? sourceCreatedAt = null)
+    private async Task<long> CreateAsync(
+        string docId, DateTimeOffset? sourceCreatedAt = null, string sourceView = "view_a", string docType = "document")
     {
         await using var uow = await _factory.BeginAsync(default);
         var now = await uow.Store.GetNowAsync(default);
-        var id = await uow.Store.TryCreateRouteAsync(NewRoute(docId, now, sourceCreatedAt), default);
+        var id = await uow.Store.TryCreateRouteAsync(NewRoute(docId, now, sourceCreatedAt, sourceView, docType), default);
         await uow.CommitAsync(default);
         return id!.Value;
     }
 
-    private static NewRouteInstance NewRoute(string docId, DateTimeOffset now, DateTimeOffset? sourceCreatedAt = null) =>
-        new(docId, "document", "{\"file_name\":\"doc.pdf\"}", null, "document", 1,
+    private static NewRouteInstance NewRoute(
+        string docId,
+        DateTimeOffset now,
+        DateTimeOffset? sourceCreatedAt = null,
+        string sourceView = "view_a",
+        string docType = "document") =>
+        new(sourceView, docId, docType, "doc.pdf", "{\"amount\":1}", null, docType, 1,
             RouteStatus.Active, null, now, sourceCreatedAt ?? now);
 }

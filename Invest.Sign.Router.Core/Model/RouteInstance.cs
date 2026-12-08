@@ -9,7 +9,13 @@ public sealed record RouteInstance
 
     public required string DocType { get; init; }
 
-    /// <summary>Атрибуты документа в виде JSON-объекта, могут быть null.</summary>
+    /// <summary>Вьюха, из которой прочитан документ.</summary>
+    public required string SourceView { get; init; }
+
+    /// <summary>Имя файла документа или полный путь к нему; может отсутствовать.</summary>
+    public string? FileName { get; init; }
+
+    /// <summary>Дополнительные колонки вьюхи в виде JSON-объекта, могут быть null.</summary>
     public string? Attributes { get; init; }
 
     public string? ContentHash { get; init; }
@@ -43,5 +49,5 @@ public sealed record RouteInstance
     public required DateTimeOffset UpdatedAt { get; init; }
 
     public DocumentContext ToDocumentContext() =>
-        new(ExternalDocId, DocType, Attributes, ContentHash);
+        new(ExternalDocId, DocType, Attributes, ContentHash, FileName);
 }

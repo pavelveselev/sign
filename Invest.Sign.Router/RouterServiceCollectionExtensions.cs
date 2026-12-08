@@ -43,11 +43,17 @@ public static class RouterServiceCollectionExtensions
         services.AddSingleton<DocumentStatusReader>();
         services.AddSingleton<DocumentStatusService>();
 
-        // Новые документы: лента вьюхи Oracle минус документы, уже известные базе состояния.
-        services.AddSingleton<IIncomingDocumentSource>(sp => new WatermarkIncomingDocumentSource(
-            new OracleIncomingDocumentFeed(sp.GetRequiredService<IOptions<OracleOptions>>().Value),
-            new PostgresKnownDocuments(sp.GetRequiredService<IDocumentDbContextFactory>()),
-            sp.GetRequiredService<IOptions<RouterOptions>>().Value.DiscoveryLookback));
+        // Новые документы: по ленте на каждую вьюху, на которую ссылаются маршруты (только типы этих маршрутов),
+        // минус документы, уже известные базе состояния. Водяной знак — свой у каждой вьюхи.
+        services.AddSingleton<IIncomingDocumentSource>(sp =>
+        {
+            var oracle = sp.GetRequiredService<IOptions<OracleOptions>>().Value;
+            var known = new PostgresKnownDocuments(sp.GetRequiredService<IDocumentDbContextFactory>());
+            var lookback = sp.GetRequiredService<IOptions<RouterOptions>>().Value.DiscoveryLookback;
+            return new MultiViewIncomingDocumentSource(sp.GetRequiredService<RouteRegistry>().DocTypesBySourceView
+                .Select(view => new WatermarkIncomingDocumentSource(
+                    new OracleIncomingDocumentFeed(oracle, view.Key, view.Value), known, lookback)));
+        });
 
         // Этапы по умолчанию передают файл результата сами; чтение с общего ресурса подключается AddSignedFiles().
         services.AddSingleton<ISignedFileSource, UnavailableSignedFileSource>();

@@ -13,17 +13,23 @@ public sealed class FakeIncomingDocumentSource(InMemoryDatabase db) : IIncomingD
     /// </summary>
     public bool Stale { get; set; }
 
-    public void Add(string docId, string docType, string? attributes = null, string? contentHash = null) =>
-        Documents.Add(new IncomingDocument(docId, docType, attributes, contentHash, db.Now));
+    public void Add(
+        string docId,
+        string docType,
+        string? attributes = null,
+        string? contentHash = null,
+        string? fileName = null,
+        string sourceView = TestRoute.View) =>
+        Documents.Add(new IncomingDocument(sourceView, docId, docType, fileName, attributes, contentHash, db.Now));
 
-    public Task<IReadOnlyList<IncomingDocument>> GetNewAsync(int limit, CancellationToken cancellationToken)
+    public Task<IncomingDocumentBatch> GetNewAsync(int limit, CancellationToken cancellationToken)
     {
         IReadOnlyList<IncomingDocument> result = Documents
-            .Where(d => Stale || db.Routes.Values.All(r => r.ExternalDocId != d.DocId))
+            .Where(d => Stale || db.Routes.Values.All(r => r.DocType != d.DocType || r.ExternalDocId != d.DocId))
             .OrderBy(d => d.CreatedAt)
             .Take(limit)
             .ToList();
-        return Task.FromResult(result);
+        return Task.FromResult(IncomingDocumentBatch.Of(result));
     }
 }
 

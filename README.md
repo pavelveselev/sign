@@ -10,19 +10,20 @@
 
 > **Текущая схема (подписание через каталоги).** Состояние процесса подписания хранится в **Postgres**
 > (проект `Invest.Sign.Router.PosDb`, EF Core code first). Oracle используется **только** для чтения новых документов
-> из вьюхи `sign_incoming_document_v`. Путь документа:
+> из вьюх входящих документов: у каждого маршрута (типа документа) своя вьюха `SourceView`, одну вьюху могут
+> читать несколько маршрутов. Путь документа:
 >
-> 1. Сервис опрашивает вьюху; для новой строки берёт имя файла из атрибута `file_name` (полный путь, например `\\share\path\doc.pdf`, — файл берётся по нему; только имя — файл ищется в `FileSigning:SourceDirectory`).
+> 1. Сервис опрашивает вьюхи; для новой строки берёт имя файла из колонки `file_name` (полный путь, например `\\share\path\doc.pdf`, — файл берётся по нему; только имя — файл ищется в `FileSigning:SourceDirectory`).
 > 2. Этап `send-to-signing`: перемещает файл из `FileSigning:SourceDirectory` в `FileSigning:SigningDirectory` (каталог для ПО подписания).
 > 3. Этап `wait-signed`: ждёт, пока файл и подпись `<имя>.sig` появятся в `FileSigning:SignedDirectory`.
 > 4. Он же перемещает оба в `FileSigning:FinalDirectory` и сохраняет подпись в `sign_signature`.
 >
 > Статус каждого документа — строка `sign_document`, каждое изменение статуса — строка `sign_document_status_history`.
-> История по идентификатору документа: `GET /api/documents/{docId}/status-history` (или
-> `DocumentStatusService.GetStatusHistoryAsync(docId)` в коде), см. [HTTP API](#http-api).
+> История по типу и идентификатору документа: `GET /api/documents/{docType}/{docId}/status-history` (или
+> `DocumentStatusService.GetStatusHistoryAsync(docType, docId)` в коде), см. [HTTP API](#http-api).
 
 ```
- Oracle: sign_incoming_document_v ──опрос──► ┌────────────────┐      ┌─────────────────────┐
+ Oracle: вьюхи входящих     ──опрос──────► ┌────────────────┐      ┌─────────────────────┐
                                              │ Invest.Sign.   ├─────►│ Postgres: состояние,│
  каталоги: source → signing → signed → final │ Router         │      │ история, подписи    │
            ◄──────── перемещение файлов ─────┴────────────────┘      └─────────────────────┘
@@ -30,7 +31,7 @@
 
 - **Только опрос.** Callback'ов и брокера сообщений нет; сервис — инициатор всех взаимодействий. Входящий HTTP —
   только чтение статусов ([HTTP API](#http-api)), на процесс подписания он не влияет.
-- **Oracle — только чтение.** Сервис читает вьюху входящих документов (описана в [db/contract](db/contract/README.md))
+- **Oracle — только чтение.** Сервис читает вьюхи входящих документов (описаны в [db/contract](db/contract/README.md))
   и ничего не пишет в Oracle.
 - **Несколько реплик.** Документы захватываются арендой (`locked_by`, `locked_until`) оптимистичным `UPDATE`;
   если реплика упала, аренда истекает сама. Время берётся из БД (`clock_timestamp()`), а не из часов реплики.
@@ -41,8 +42,9 @@
 
 Каждый такт `SigningEngine`:
 
-1. Забирает новые документы из `sign_incoming_document_v` (до `DiscoveryBatchSize`) и создаёт для них экземпляры маршрутов.
-   Маршрут выбирается по `doc_type`; документ неизвестного типа сразу получает статус `FAILED`.
+1. Забирает новые документы из вьюх маршрутов (всего до `DiscoveryBatchSize`, вьюхи делят лимит по кругу) и создаёт
+   для них экземпляры маршрутов. Из вьюхи читаются только типы, чьи маршруты на неё ссылаются; маршрут выбирается
+   по `doc_type`. Сбой одной вьюхи не мешает читать остальные.
 2. По очереди обрабатывает готовые экземпляры (до `BatchSize`): вход в этап, выполнение этапа обработчиком
    (для этапа ожидания — опрос), сохранение подписи, переход к следующему этапу или завершение маршрута.
 
@@ -72,12 +74,16 @@
 
 Маршрут описывается классом: **один класс на тип документа** (наследник `SigningRoute`), все версии маршрута — в нём,
 каждый этап — класс-наследник `RouteStage<THandler>` или готовой базы.
-Этапы только последовательные; у этапа может быть условие входа по атрибутам документа (JSON из колонки `attributes`).
+Этапы только последовательные; у этапа может быть условие входа по атрибутам документа. Атрибуты — JSON-объект из
+дополнительных колонок вьюхи (ключ — имя колонки в нижнем регистре), базовые колонки (`doc_id`, `doc_type`, `file_name`,
+`content_hash`, `created_at`) — поля `DocumentContext`. Документ определяется парой `(doc_type, doc_id)`.
 
 ```csharp
 public sealed class DocumentRoute : SigningRoute
 {
     public override string Code => "document";   // = doc_type
+
+    public override string SourceView => "sign_incoming_document_v";   // откуда брать документы этого типа
 
     public override IReadOnlyList<RouteVersion> Versions { get; } =
     [
@@ -191,7 +197,7 @@ services.AddSigningRouter([new SubscriptionRoute()])
 |---|---|
 | `Invest.Sign.Router.Core` | Движок, модель, классы маршрутов, абстракции. Не зависит от Oracle и файловой системы |
 | `Invest.Sign.Router.PosDb` | База состояния на Postgres (EF Core code first): документы, история статусов, подписи; unit of work, водяной знак обнаружения, чтение истории |
-| `Invest.Sign.Router.OracleDb` | Чтение вьюхи входящих документов (`OracleIncomingDocumentFeed`) |
+| `Invest.Sign.Router.OracleDb` | Чтение вьюх входящих документов (`OracleIncomingDocumentFeed`, по экземпляру на вьюху) |
 | `Invest.Sign.Router.Infrastructure` | Обработчики этапов (подписание через каталоги, копирование файла, HTTP), чтение файлов с общего ресурса |
 | `Invest.Sign.Router` | Хост (ASP.NET Core): DI, конфигурация, цикл тактов, HTTP API статусов |
 | `Invest.Sign.Router.Tests` | Модульные тесты `Core` на фейках |
@@ -230,8 +236,10 @@ dotnet ef migrations script --idempotent --project Invest.Sign.Router.PosDb -o d
 $env:SIGN_POSTGRES = "Host=...;Database=...;Username=...;Password=..."; dotnet ef database update --project Invest.Sign.Router.PosDb
 ```
 
-Новые документы обнаруживаются по водяному знаку: вьюха Oracle читается начиная с самого позднего `created_at`
-известного документа минус `Router:DiscoveryLookback`, уже известные документы отфильтровываются.
+Новые документы обнаруживаются по водяному знаку, своему у каждой вьюхи: вьюха Oracle читается начиная с самого
+позднего `created_at` известного документа **из этой вьюхи** (`sign_document.source_view`) минус
+`Router:DiscoveryLookback`, уже известные документы отфильтровываются. Вьюха, из которой ещё не было документов,
+читается с начала.
 
 ### Oracle
 
@@ -251,7 +259,7 @@ $env:SIGN_POSTGRES = "Host=...;Database=...;Username=...;Password=..."; dotnet e
 
 | Ключ | По умолчанию | Описание |
 |---|---|---|
-| `Oracle:ConnectionString` | — | Строка подключения ODP.NET; достаточно права `SELECT` на вьюху входящих документов. **Не храните в репозитории** |
+| `Oracle:ConnectionString` | — | Строка подключения ODP.NET; достаточно права `SELECT` на вьюхи входящих документов. **Не храните в репозитории** |
 | `Oracle:ExternalSchema` | — | Схема объектов внешнего контракта |
 | `Oracle:CommandTimeoutSeconds` | `30` | Тайм-аут одной SQL-команды |
 | `Postgres:ConnectionString` | — | Строка подключения Npgsql к базе состояния. **Не храните в репозитории** |
@@ -296,9 +304,10 @@ dotnet user-secrets set "Postgres:ConnectionString" "Host=localhost;Database=sig
 (локально — `http://localhost:5080` из `launchSettings.json`). **Аутентификации нет**: эндпоинт отдаёт статусы и
 историю любого документа, закрывайте его сетью или шлюзом.
 
-`GET /api/documents/{docId}/status-history` — текущий статус документа и история его изменений.
+`GET /api/documents/{docType}/{docId}/status-history` — текущий статус документа и история его изменений.
+Идентификатор уникален только в пределах типа, поэтому в адресе оба.
 
-- `200` — документ найден; `404` — сервис ещё не обнаружил документ с таким `doc_id`.
+- `200` — документ найден; `404` — сервис ещё не обнаружил документ с таким `doc_type` и `doc_id`.
 - `history` упорядочена по времени; `payload` — подробности события (JSON-объект).
 
 ```json
@@ -314,7 +323,7 @@ dotnet user-secrets set "Postgres:ConnectionString" "Host=localhost;Database=sig
   "history": [
     { "at": "2026-11-26T10:00:00.12+00:00", "eventType": "ROUTE_CREATED", "status": "ACTIVE",
       "statusReason": null, "stageKey": null, "stageState": null,
-      "payload": { "docId": "doc-1", "docType": "document", "routeCode": "document", "routeVersion": 1 },
+      "payload": { "docId": "doc-1", "docType": "document", "sourceView": "sign_incoming_document_v", "routeCode": "document", "routeVersion": 1 },
       "actor": "router-0-1a2b3c4d" },
     { "at": "2026-11-26T10:05:12.34+00:00", "eventType": "ROUTE_FINISHED", "status": "COMPLETED",
       "statusReason": null, "stageKey": "wait-signed", "stageState": "DONE",

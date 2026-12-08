@@ -9,8 +9,11 @@ namespace Invest.Sign.Router.Infrastructure.Stages;
 /// </summary>
 public abstract class SendToSigningStage : RouteStage<SendToSigningStageHandler>
 {
-    /// <summary>Атрибут документа (ключ JSON <c>attributes</c> из вьюхи) с именем файла.</summary>
-    protected virtual string FileNameAttribute => "file_name";
+    /// <summary>
+    /// Атрибут документа (ключ JSON <c>attributes</c> — дополнительная колонка вьюхи) с именем файла; null — поле
+    /// <see cref="Core.Model.DocumentContext.FileName"/> (базовая колонка <c>file_name</c>).
+    /// </summary>
+    protected virtual string? FileNameAttribute => null;
 
     public sealed override object? Settings => new FileSigningStageSettings(FileNameAttribute);
 }

@@ -14,7 +14,7 @@ START TRANSACTION;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
         IF NOT EXISTS(SELECT 1 FROM pg_namespace WHERE nspname = 'doc_sign') THEN
             CREATE SCHEMA doc_sign;
         END IF;
@@ -23,18 +23,20 @@ END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE SEQUENCE doc_sign.sign_stage_id_seq START WITH 1 INCREMENT BY 1 NO CYCLE;
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE TABLE doc_sign.sign_document (
         id bigint GENERATED ALWAYS AS IDENTITY,
         external_doc_id character varying(200) NOT NULL,
         doc_type character varying(100) NOT NULL,
+        source_view character varying(128) NOT NULL,
+        file_name character varying(1000),
         attributes text,
         content_hash character varying(200),
         source_created_at timestamp with time zone,
@@ -68,7 +70,7 @@ END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE TABLE doc_sign.sign_document_status_history (
         id bigint GENERATED ALWAYS AS IDENTITY,
         document_id bigint NOT NULL,
@@ -89,7 +91,7 @@ END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE TABLE doc_sign.sign_signature (
         id bigint GENERATED ALWAYS AS IDENTITY,
         document_id bigint NOT NULL,
@@ -108,65 +110,65 @@ END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
-    CREATE INDEX ix_sign_document_source_created_at ON doc_sign.sign_document (source_created_at);
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
+    CREATE INDEX ix_sign_document_source_watermark ON doc_sign.sign_document (source_view, source_created_at);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE INDEX ix_sign_document_status_next_attempt ON doc_sign.sign_document (status, next_attempt_at);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE UNIQUE INDEX ux_sign_document_current_stage_id ON doc_sign.sign_document (current_stage_id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
-    CREATE UNIQUE INDEX ux_sign_document_external_doc_id ON doc_sign.sign_document (external_doc_id);
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
+    CREATE UNIQUE INDEX ux_sign_document_doc ON doc_sign.sign_document (doc_type, external_doc_id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE UNIQUE INDEX ux_sign_document_request_id ON doc_sign.sign_document (request_id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE INDEX ix_sign_document_status_history_document ON doc_sign.sign_document_status_history (document_id, id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE INDEX ix_sign_signature_document ON doc_sign.sign_signature (document_id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     CREATE UNIQUE INDEX ux_sign_signature_stage ON doc_sign.sign_signature (stage_id);
     END IF;
 END $EF$;
 
 DO $EF$
 BEGIN
-    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261207022036_InitialCreate') THEN
+    IF NOT EXISTS(SELECT 1 FROM doc_sign."__EFMigrationsHistory" WHERE "MigrationId" = '20261208080603_InitialCreate') THEN
     INSERT INTO doc_sign."__EFMigrationsHistory" ("MigrationId", "ProductVersion")
-    VALUES ('20261207022036_InitialCreate', '10.0.10');
+    VALUES ('20261208080603_InitialCreate', '10.0.10');
     END IF;
 END $EF$;
 COMMIT;

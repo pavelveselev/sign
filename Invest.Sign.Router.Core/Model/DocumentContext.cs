@@ -4,8 +4,8 @@ using System.Text.Json;
 namespace Invest.Sign.Router.Core.Model;
 
 /// <summary>
-/// Данные документа, доступные условиям маршрута: идентификатор, тип, атрибуты и хеш содержимого.
-/// Атрибуты — JSON-объект (открытый вопрос 3). Значения читаются по требованию.
+/// Данные документа, доступные условиям маршрута и обработчикам: идентификатор, тип, имя файла, атрибуты и хеш
+/// содержимого. Атрибуты — JSON-объект из дополнительных колонок вьюхи. Значения читаются по требованию.
 /// </summary>
 /// <remarks>
 /// Методы <c>GetXxx</c> строгие: отсутствующий, null или некорректный атрибут выбрасывает
@@ -17,13 +17,15 @@ public sealed class DocumentContext
 {
     private readonly JsonElement _attributes;
 
-    public DocumentContext(string externalDocId, string docType, string? attributesJson, string? contentHash)
+    public DocumentContext(
+        string externalDocId, string docType, string? attributesJson, string? contentHash, string? fileName = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(externalDocId);
         ArgumentException.ThrowIfNullOrWhiteSpace(docType);
 
         ExternalDocId = externalDocId;
         DocType = docType;
+        FileName = string.IsNullOrWhiteSpace(fileName) ? null : fileName;
         ContentHash = string.IsNullOrWhiteSpace(contentHash) ? null : contentHash;
         _attributes = ParseAttributes(attributesJson);
     }
@@ -31,6 +33,9 @@ public sealed class DocumentContext
     public string ExternalDocId { get; }
 
     public string DocType { get; }
+
+    /// <summary>Имя файла документа или полный путь к нему (колонка <c>file_name</c> вьюхи); может отсутствовать.</summary>
+    public string? FileName { get; }
 
     /// <summary>Хеш исходного документа, может отсутствовать (открытый вопрос 4).</summary>
     public string? ContentHash { get; }

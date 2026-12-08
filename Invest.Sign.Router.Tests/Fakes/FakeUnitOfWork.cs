@@ -52,7 +52,7 @@ public sealed class FakeUnitOfWork(InMemoryDatabase db) : IUnitOfWork, IRouteIns
     public Task<long?> TryCreateRouteAsync(NewRouteInstance route, CancellationToken cancellationToken)
     {
         Begin(Ops.TryCreateRoute);
-        if (db.Routes.Values.Any(r => r.ExternalDocId == route.ExternalDocId))
+        if (db.Routes.Values.Any(r => r.DocType == route.DocType && r.ExternalDocId == route.ExternalDocId))
         {
             return Task.FromResult<long?>(null);
         }
@@ -63,6 +63,8 @@ public sealed class FakeUnitOfWork(InMemoryDatabase db) : IUnitOfWork, IRouteIns
             Id = id,
             ExternalDocId = route.ExternalDocId,
             DocType = route.DocType,
+            SourceView = route.SourceView,
+            FileName = route.FileName,
             Attributes = route.Attributes,
             ContentHash = route.ContentHash,
             RouteCode = route.RouteCode,

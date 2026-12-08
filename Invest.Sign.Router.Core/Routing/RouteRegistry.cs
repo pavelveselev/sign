@@ -36,9 +36,24 @@ public sealed class RouteRegistry
         _latestByCode = all
             .GroupBy(r => r.Code, StringComparer.Ordinal)
             .ToDictionary(g => g.Key, g => g.MaxBy(r => r.Version)!, StringComparer.Ordinal);
+
+        // Вьюха общая для всех версий маршрута, поэтому достаточно последней.
+        DocTypesBySourceView = _latestByCode.Values
+            .GroupBy(r => r.SourceView, StringComparer.Ordinal)
+            .OrderBy(g => g.Key, StringComparer.Ordinal)
+            .ToDictionary(
+                g => g.Key,
+                g => (IReadOnlyList<string>)g.Select(r => r.Code).Order(StringComparer.Ordinal).ToArray(),
+                StringComparer.Ordinal);
     }
 
     public IReadOnlyCollection<RouteDefinition> All => _byKey.Values;
+
+    /// <summary>
+    /// Вьюхи входящих документов и типы документов, которые из них читаются. Строки других типов во вьюхе не
+    /// читаются вовсе.
+    /// </summary>
+    public IReadOnlyDictionary<string, IReadOnlyList<string>> DocTypesBySourceView { get; }
 
     /// <summary>Маршрут для типа документа, который собирается стартовать. Null, если у типа нет маршрута.</summary>
     public RouteDefinition? FindLatest(string docType)

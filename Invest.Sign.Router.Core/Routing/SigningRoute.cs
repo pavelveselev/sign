@@ -17,6 +17,8 @@ namespace Invest.Sign.Router.Core.Routing;
 /// {
 ///     public override string Code => "contract";
 ///
+///     public override string SourceView => "sign_contract_v";
+///
 ///     public override IReadOnlyList&lt;RouteVersion&gt; Versions { get; } =
 ///     [
 ///         new(1, new LegalStage()),
@@ -30,6 +32,16 @@ public abstract class SigningRoute
     /// <summary>Код маршрута, равный типу документа (<c>doc_type</c>), который обслуживает маршрут.</summary>
     public abstract string Code { get; }
 
+    /// <summary>
+    /// Вьюха входящих документов во внешней схеме, из которой берутся документы этого типа (строки с
+    /// <c>doc_type = </c><see cref="Code"/>). Одну вьюху могут читать несколько маршрутов. Идентификатор без кавычек.
+    /// </summary>
+    /// <remarks>
+    /// Общая для всех версий: у экземпляра маршрута вьюха зафиксирована при создании. Смена вьюхи у работающего
+    /// маршрута означает, что новая вьюха будет прочитана с начала (у неё ещё нет водяного знака).
+    /// </remarks>
+    public abstract string SourceView { get; }
+
     /// <summary>Версии маршрута. Новые документы получают наибольшую.</summary>
     public abstract IReadOnlyList<RouteVersion> Versions { get; }
 
@@ -38,10 +50,16 @@ public abstract class SigningRoute
     public IReadOnlyList<RouteDefinition> Build()
     {
         var code = Code;
+        var sourceView = SourceView;
         var versions = Versions ?? [];
         var errors = new List<string>();
 
         Identifier.Validate("Route code", code, RouteLimits.MaxCodeLength, errors);
+
+        if (!DatabaseIdentifier.IsValid(sourceView))
+        {
+            errors.Add($"Source view '{sourceView}' must be an unquoted database identifier.");
+        }
 
         if (versions.Count == 0)
         {
@@ -69,9 +87,11 @@ public abstract class SigningRoute
             throw new RouteDefinitionException($"Route '{code}' ({GetType().Name})", errors);
         }
 
+        // Имя без кавычек не зависит от регистра: приводится к одному виду, чтобы одна вьюха не превратилась в две.
+        sourceView = sourceView.ToLowerInvariant();
         return versions
             .OrderBy(v => v.Number)
-            .Select(v => new RouteDefinition(code, v.Number, v.Stages.Select(BuildStage).ToArray()))
+            .Select(v => new RouteDefinition(code, v.Number, sourceView, v.Stages.Select(BuildStage).ToArray()))
             .ToArray();
     }
 

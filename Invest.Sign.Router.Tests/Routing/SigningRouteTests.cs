@@ -169,6 +169,8 @@ public class SigningRouteTests
     {
         public override string Code => "contract";
 
+        public override string SourceView => "sign_contract_v";
+
         // Порядок объявления не важен: определения возвращаются по возрастанию версии.
         public override IReadOnlyList<RouteVersion> Versions { get; } =
         [
@@ -180,6 +182,8 @@ public class SigningRouteTests
     private sealed class BrokenRoute : SigningRoute
     {
         public override string Code => "contract";
+
+        public override string SourceView => "sign_contract_v";
 
         public override IReadOnlyList<RouteVersion> Versions { get; } =
         [

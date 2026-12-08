@@ -42,13 +42,14 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
         // Поэтому и схема (SignDbContext.Schema) записана литералом: {…} стал бы параметром.
         FormattableString sql = $"""
             INSERT INTO doc_sign.sign_document (
-                external_doc_id, doc_type, attributes, content_hash, source_created_at,
+                external_doc_id, doc_type, source_view, file_name, attributes, content_hash, source_created_at,
                 route_code, route_version, status, status_reason, attempts, next_attempt_at)
             VALUES (
-                {route.ExternalDocId}, {route.DocType}, {route.Attributes}, {route.ContentHash}, {Utc(route.SourceCreatedAt)},
+                {route.ExternalDocId}, {route.DocType}, {route.SourceView}, {route.FileName}, {route.Attributes},
+                {route.ContentHash}, {Utc(route.SourceCreatedAt)},
                 {route.RouteCode}, {route.RouteVersion}, {route.Status.ToCode()}, {route.StatusReason}, 0,
                 {Utc(route.NextAttemptAt)})
-            ON CONFLICT (external_doc_id) DO NOTHING
+            ON CONFLICT (doc_type, external_doc_id) DO NOTHING
             RETURNING id AS "Value"
             """;
         var ids = await db.Database.SqlQuery<long>(sql).ToListAsync(cancellationToken);
@@ -225,6 +226,8 @@ internal sealed class PostgresRouteInstanceStore(SignDbContext db) : IRouteInsta
         Id = d.Id,
         ExternalDocId = d.ExternalDocId,
         DocType = d.DocType,
+        SourceView = d.SourceView,
+        FileName = d.FileName,
         Attributes = d.Attributes,
         ContentHash = d.ContentHash,
         RouteCode = d.RouteCode,

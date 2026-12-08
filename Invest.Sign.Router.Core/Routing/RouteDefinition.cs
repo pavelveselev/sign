@@ -7,10 +7,11 @@ public sealed class RouteDefinition
 {
     private readonly Dictionary<string, int> _indexByKey;
 
-    internal RouteDefinition(string code, int version, IReadOnlyList<StageDefinition> stages)
+    internal RouteDefinition(string code, int version, string sourceView, IReadOnlyList<StageDefinition> stages)
     {
         Code = code;
         Version = version;
+        SourceView = sourceView;
         Stages = stages;
         _indexByKey = stages
             .Select((stage, index) => (stage.Key, index))
@@ -21,6 +22,9 @@ public sealed class RouteDefinition
     public string Code { get; }
 
     public int Version { get; }
+
+    /// <summary>Вьюха входящих документов этого типа, в нижнем регистре (<see cref="SigningRoute.SourceView"/>).</summary>
+    public string SourceView { get; }
 
     public IReadOnlyList<StageDefinition> Stages { get; }
 

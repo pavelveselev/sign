@@ -106,27 +106,28 @@ public sealed class SigningEngine
 
     /// <summary>
     /// Создаёт экземпляры маршрутов для новых входящих документов. Документ, одновременно вставленный другой
-    /// репликой, считается уже существующим. Документ неизвестного типа получает экземпляр в статусе <c>FAILED</c>.
+    /// репликой, считается уже существующим. Документ неизвестного типа (источник не отфильтровал его) или пришедший
+    /// не из вьюхи своего маршрута получает экземпляр в статусе <c>FAILED</c>.
     /// </summary>
     public Task<DiscoveryResult> DiscoverAsync(CancellationToken cancellationToken) =>
         DiscoverAsync(cancellationToken, cancellationToken);
 
     private async Task<DiscoveryResult> DiscoverAsync(CancellationToken stopping, CancellationToken cancellationToken)
     {
-        IReadOnlyList<IncomingDocument> documents;
+        IncomingDocumentBatch batch;
         try
         {
-            documents = await _incoming.GetNewAsync(_options.DiscoveryBatchSize, cancellationToken);
+            batch = await _incoming.GetNewAsync(_options.DiscoveryBatchSize, cancellationToken);
         }
         catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
         {
-            return new DiscoveryResult(0, 0, [], ex);
+            return new DiscoveryResult(0, 0, [], [new IncomingSourceFailure(nameof(IIncomingDocumentSource), ex)]);
         }
 
         var created = 0;
         var existing = 0;
-        var errors = new List<(string, Exception)>();
-        foreach (var document in documents)
+        var errors = new List<(string, string, Exception)>();
+        foreach (var document in batch.Documents)
         {
             if (stopping.IsCancellationRequested || cancellationToken.IsCancellationRequested)
             {
@@ -146,11 +147,11 @@ public sealed class SigningEngine
             }
             catch (Exception ex) when (!cancellationToken.IsCancellationRequested)
             {
-                errors.Add((document.DocId, ex));
+                errors.Add((document.DocType, document.DocId, ex));
             }
         }
 
-        return new DiscoveryResult(created, existing, errors);
+        return new DiscoveryResult(created, existing, errors, batch.Failures);
     }
 
     /// <summary>Захватывает экземпляр, выполняет один шаг и освобождает его.</summary>
@@ -188,15 +189,27 @@ public sealed class SigningEngine
         var now = await store.GetNowAsync(ct);
         var route = _routes.FindLatest(document.DocType);
 
+        // Поля во вьюхах разные: маршрут, рассчитанный на одну вьюху, на данных другой не запускается.
+        var failure = route is null ? StatusReasons.UnknownDocType
+            : !string.Equals(route.SourceView, document.SourceView, StringComparison.OrdinalIgnoreCase)
+                ? StatusReasons.SourceViewMismatch
+                : null;
+        if (failure is not null)
+        {
+            route = null;
+        }
+
         var instance = new NewRouteInstance(
+            document.SourceView,
             document.DocId,
             document.DocType,
+            document.FileName,
             document.Attributes,
             document.ContentHash,
             route?.Code,
             route?.Version,
-            route is null ? RouteStatus.Failed : RouteStatus.Active,
-            route is null ? StatusReasons.UnknownDocType : null,
+            failure is null ? RouteStatus.Active : RouteStatus.Failed,
+            failure,
             now,
             document.CreatedAt);
 
@@ -210,13 +223,14 @@ public sealed class SigningEngine
         {
             docId = document.DocId,
             docType = document.DocType,
+            sourceView = document.SourceView,
             routeCode = route?.Code,
             routeVersion = route?.Version,
         }, ct);
 
-        if (route is null)
+        if (failure is not null)
         {
-            await AuditRouteFinishedAsync(store, id.Value, RouteStatus.Failed, StatusReasons.UnknownDocType, null, ct);
+            await AuditRouteFinishedAsync(store, id.Value, RouteStatus.Failed, failure, null, ct);
         }
 
         await uow.CommitAsync(ct);

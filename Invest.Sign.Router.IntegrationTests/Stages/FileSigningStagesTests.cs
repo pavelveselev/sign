@@ -60,14 +60,13 @@ public sealed class FileSigningStagesTests : IDisposable
     }
 
     [Fact]
-    public async Task Send_takes_file_by_full_path_from_attribute()
+    public async Task Send_takes_file_by_full_path_from_file_name()
     {
         var elsewhere = Path.Combine(_base, "elsewhere");
         Write(elsewhere, "doc.pdf", "content");
         Write(_options.SourceDirectory, "doc.pdf", "other");
-        var attributes = System.Text.Json.JsonSerializer.Serialize(new { file_name = Path.Combine(elsewhere, "doc.pdf") });
-
-        var done = Assert.IsType<StageOutcome.Done>(await _send.ExecuteAsync(Stage(attributes), default));
+        var done = Assert.IsType<StageOutcome.Done>(
+            await _send.ExecuteAsync(Stage(Path.Combine(elsewhere, "doc.pdf")), default));
 
         Assert.Equal("""{"fileName":"doc.pdf"}""", done.Data);
         Assert.False(File.Exists(Path.Combine(elsewhere, "doc.pdf")));
@@ -79,10 +78,8 @@ public sealed class FileSigningStagesTests : IDisposable
     public async Task Send_with_missing_file_at_full_path_is_a_technical_error()
     {
         Write(_options.SourceDirectory, "doc.pdf", "content");
-        var attributes = System.Text.Json.JsonSerializer.Serialize(
-            new { file_name = Path.Combine(_base, "elsewhere", "doc.pdf") });
-
-        await Assert.ThrowsAsync<FileNotFoundException>(() => _send.ExecuteAsync(Stage(attributes), default));
+        await Assert.ThrowsAsync<FileNotFoundException>(
+            () => _send.ExecuteAsync(Stage(Path.Combine(_base, "elsewhere", "doc.pdf")), default));
     }
 
     [Fact]
@@ -90,22 +87,33 @@ public sealed class FileSigningStagesTests : IDisposable
     {
         Write(_options.SignedDirectory, "doc.pdf", "signed");
         Write(_options.SignedDirectory, "doc.pdf.sig", "signature");
-        var attributes = System.Text.Json.JsonSerializer.Serialize(new { file_name = Path.Combine(_base, "x", "doc.pdf") });
-
-        Assert.IsType<StageOutcome.Done>(await _wait.ExecuteAsync(Stage(attributes), default));
+        Assert.IsType<StageOutcome.Done>(await _wait.ExecuteAsync(Stage(Path.Combine(_base, "x", "doc.pdf")), default));
         Assert.True(File.Exists(Path.Combine(_options.FinalDirectory, "doc.pdf")));
     }
 
     [Theory]
-    [InlineData("""{"file_name":"../doc.pdf"}""")]
-    [InlineData("""{"file_name":"sub/doc.pdf"}""")]
-    [InlineData("""{"file_name":"\\\\my.share.com\\path\\"}""")]
-    [InlineData("""{"file_name":".."}""")]
-    [InlineData("""{"other":"doc.pdf"}""")]
-    public async Task Invalid_or_missing_file_name_fails_the_stage(string attributes)
+    [InlineData("../doc.pdf")]
+    [InlineData("sub/doc.pdf")]
+    [InlineData(@"\\my.share.com\path\")]
+    [InlineData("..")]
+    [InlineData(null)]
+    public async Task Invalid_or_missing_file_name_fails_the_stage(string? fileName)
     {
-        Assert.IsType<StageOutcome.Failed>(await _send.ExecuteAsync(Stage(attributes), default));
-        Assert.IsType<StageOutcome.Failed>(await _wait.ExecuteAsync(Stage(attributes), default));
+        Assert.IsType<StageOutcome.Failed>(await _send.ExecuteAsync(Stage(fileName), default));
+        Assert.IsType<StageOutcome.Failed>(await _wait.ExecuteAsync(Stage(fileName), default));
+    }
+
+    [Fact]
+    public async Task File_name_can_come_from_an_attribute_instead_of_the_file_name_field()
+    {
+        Write(_options.SourceDirectory, "scan.pdf", "content");
+        var settings = new FileSigningStageSettings("scan_file");
+
+        var done = Assert.IsType<StageOutcome.Done>(
+            await _send.ExecuteAsync(Stage("doc.pdf", """{"scan_file":"scan.pdf"}""", settings), default));
+
+        Assert.Equal("""{"fileName":"scan.pdf"}""", done.Data);
+        Assert.IsType<StageOutcome.Failed>(await _send.ExecuteAsync(Stage("doc.pdf", null, settings), default));
     }
 
     [Fact]
@@ -172,10 +180,11 @@ public sealed class FileSigningStagesTests : IDisposable
         Assert.Contains("Source, signing, signed and final directories must be different.", options.Validate());
     }
 
-    private static StageContext Stage(string attributes = """{"file_name":"doc.pdf"}""") =>
+    private static StageContext Stage(
+        string? fileName = "doc.pdf", string? attributes = null, FileSigningStageSettings? settings = null) =>
         new(1, 2, "sign", "req-1",
-            new DocumentContext("doc-1", "document", attributes, null),
-            new FileSigningStageSettings(),
+            new DocumentContext("doc-1", "document", attributes, null, fileName),
+            settings ?? new FileSigningStageSettings(),
             null);
 
     private static void Write(string directory, string name, string content)

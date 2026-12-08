@@ -3,3 +3,4 @@
 -- или задайте через DEFINE перед запуском. Тестовые раннеры заменяют её текстуально.
 
 GRANT SELECT ON sign_incoming_document_v TO &&service_schema;
+GRANT SELECT ON sign_contract_v TO &&service_schema;

@@ -69,6 +69,11 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .HasColumnType("character varying(200)")
                         .HasColumnName("external_doc_id");
 
+                    b.Property<string>("FileName")
+                        .HasMaxLength(1000)
+                        .HasColumnType("character varying(1000)")
+                        .HasColumnName("file_name");
+
                     b.Property<string>("LockedBy")
                         .HasMaxLength(100)
                         .HasColumnType("character varying(100)")
@@ -99,6 +104,12 @@ namespace Invest.Sign.Router.PosDb.Migrations
                     b.Property<DateTimeOffset?>("SourceCreatedAt")
                         .HasColumnType("timestamp with time zone")
                         .HasColumnName("source_created_at");
+
+                    b.Property<string>("SourceView")
+                        .IsRequired()
+                        .HasMaxLength(128)
+                        .HasColumnType("character varying(128)")
+                        .HasColumnName("source_view");
 
                     b.Property<string>("StageData")
                         .HasColumnType("text")
@@ -158,16 +169,16 @@ namespace Invest.Sign.Router.PosDb.Migrations
                         .IsUnique()
                         .HasDatabaseName("ux_sign_document_current_stage_id");
 
-                    b.HasIndex("ExternalDocId")
-                        .IsUnique()
-                        .HasDatabaseName("ux_sign_document_external_doc_id");
-
                     b.HasIndex("RequestId")
                         .IsUnique()
                         .HasDatabaseName("ux_sign_document_request_id");
 
-                    b.HasIndex("SourceCreatedAt")
-                        .HasDatabaseName("ix_sign_document_source_created_at");
+                    b.HasIndex("DocType", "ExternalDocId")
+                        .IsUnique()
+                        .HasDatabaseName("ux_sign_document_doc");
+
+                    b.HasIndex("SourceView", "SourceCreatedAt")
+                        .HasDatabaseName("ix_sign_document_source_watermark");
 
                     b.HasIndex("Status", "NextAttemptAt")
                         .HasDatabaseName("ix_sign_document_status_next_attempt");

@@ -9,12 +9,23 @@ public sealed class DocumentEntity
 {
     public long Id { get; set; }
 
-    /// <summary>Идентификатор документа во внешней системе (<c>doc_id</c> вьюхи), уникальный.</summary>
+    /// <summary>
+    /// Идентификатор документа во внешней системе (<c>doc_id</c> вьюхи). Уникален только вместе с <see cref="DocType"/>:
+    /// у документов разных типов идентификаторы могут совпадать.
+    /// </summary>
     public string ExternalDocId { get; set; } = "";
 
     public string DocType { get; set; } = "";
 
-    /// <summary>JSON атрибутов документа как есть, без проверки: некорректный JSON обрабатывает движок.</summary>
+    /// <summary>Вьюха входящих документов, из которой прочитан документ; водяной знак обнаружения — свой у каждой вьюхи.</summary>
+    public string SourceView { get; set; } = "";
+
+    /// <summary>Имя файла документа или полный путь к нему (колонка <c>file_name</c> вьюхи).</summary>
+    public string? FileName { get; set; }
+
+    /// <summary>
+    /// Дополнительные колонки вьюхи JSON-объектом, как есть, без проверки: некорректный JSON обрабатывает движок.
+    /// </summary>
     public string? Attributes { get; set; }
 
     public string? ContentHash { get; set; }

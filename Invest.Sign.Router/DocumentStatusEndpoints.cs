@@ -7,32 +7,33 @@ namespace Invest.Sign.Router;
 public static class DocumentStatusEndpoints
 {
     /// <summary>
-    /// <c>GET /api/documents/{docId}/status-history</c>: текущий статус документа и история его изменений.
-    /// 200 — документ найден, 404 — сервис ещё не обнаружил документ с таким идентификатором.
+    /// <c>GET /api/documents/{docType}/{docId}/status-history</c>: текущий статус документа и история его изменений.
+    /// Документ определяется типом и идентификатором: идентификаторы разных типов могут совпадать.
+    /// 200 — документ найден, 404 — сервис ещё не обнаружил такой документ.
     /// </summary>
     public static IEndpointRouteBuilder MapDocumentStatusEndpoints(this IEndpointRouteBuilder endpoints)
     {
-        endpoints.MapGet("/api/documents/{docId}/status-history", GetStatusHistoryAsync)
+        endpoints.MapGet("/api/documents/{docType}/{docId}/status-history", GetStatusHistoryAsync)
             .WithName("GetDocumentStatusHistory");
         return endpoints;
     }
 
     private static async Task<IResult> GetStatusHistoryAsync(
-        string docId, DocumentStatusService service, CancellationToken cancellationToken)
+        string docType, string docId, DocumentStatusService service, CancellationToken cancellationToken)
     {
-        if (string.IsNullOrWhiteSpace(docId))
+        if (string.IsNullOrWhiteSpace(docType) || string.IsNullOrWhiteSpace(docId))
         {
             return Results.BadRequest();
         }
 
-        var history = await service.GetStatusHistoryAsync(docId, cancellationToken);
+        var history = await service.GetStatusHistoryAsync(docType, docId, cancellationToken);
         return history is null
             ? Results.NotFound()
             : Results.Ok(DocumentStatusHistoryResponse.From(history));
     }
 }
 
-/// <summary>Ответ <c>GET /api/documents/{docId}/status-history</c>.</summary>
+/// <summary>Ответ <c>GET /api/documents/{docType}/{docId}/status-history</c>.</summary>
 public sealed record DocumentStatusHistoryResponse(
     string DocId,
     string DocType,

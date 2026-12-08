@@ -37,12 +37,12 @@ public sealed record DocumentStatusChange(
 /// <summary>Читает текущий статус и историю статусов документа из базы состояния.</summary>
 public sealed class DocumentStatusReader(IDocumentDbContextFactory contexts)
 {
-    /// <summary>Статус и история документа; null, если документа с таким идентификатором нет.</summary>
-    public async Task<DocumentStatusHistory?> GetAsync(string docId, CancellationToken cancellationToken)
+    /// <summary>Статус и история документа; null, если документа такого типа с таким идентификатором нет.</summary>
+    public async Task<DocumentStatusHistory?> GetAsync(string docType, string docId, CancellationToken cancellationToken)
     {
         await using var db = contexts.CreateDbContext();
         var document = await db.Documents.AsNoTracking()
-            .SingleOrDefaultAsync(d => d.ExternalDocId == docId, cancellationToken);
+            .SingleOrDefaultAsync(d => d.DocType == docType && d.ExternalDocId == docId, cancellationToken);
         if (document is null)
         {
             return null;
