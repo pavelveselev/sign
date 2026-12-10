@@ -63,7 +63,11 @@ internal static class FileSigningSupport
         return true;
     }
 
-    private static bool TryGetFileName(
+    /// <summary>
+    /// Имя файла документа: <paramref name="fileName"/> — имя без каталогов, <paramref name="value"/> — значение поля или
+    /// атрибута как есть (только имя или путь к файлу).
+    /// </summary>
+    public static bool TryGetFileName(
         StageContext stage, out string fileName, out string value, out StageOutcome failure)
     {
         var settings = stage.GetSettings<FileSigningStageSettings>();

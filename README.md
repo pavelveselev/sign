@@ -175,6 +175,8 @@ public sealed class DocumentRoute : SigningRoute<IncomingDocumentFeed>   // от
 |---|---|---|
 | `SendToSigningStage` | действие | Перемещает файл в каталог на подписание (подключён по умолчанию) |
 | `WaitSignedStage` | ожидание | Ждёт файл и подпись, переносит в финальный каталог, сохраняет подпись (подключён по умолчанию) |
+| `SmbSendToSigningStage` | действие | То же, что `SendToSigningStage`, но на общем ресурсе SMB |
+| `SmbWaitSignedStage` | ожидание | То же, что `WaitSignedStage`, но на общем ресурсе SMB |
 | `CopyFileStage` | действие | Копирует файл в каталог |
 | `HttpSubmitStage` | действие | Отправляет запрос HTTP-сервису |
 | `HttpWaitStage` | ожидание | Опрашивает запрос, созданный `HttpSubmitStage`; по истечении срока отменяет |
@@ -202,12 +204,18 @@ sealed class WaitStage : HttpWaitStage
 
 services.AddSigningRouter([new SubscriptionRoute()])
     .AddCopyFileStage()   // секция CopyFile
-    .AddHttpStages();     // секция HttpStage
+    .AddHttpStages()      // секция HttpStage
+    .AddSmbSigningStages(); // секция SmbSigning
 ```
 
 - **`CopyFileStage`** копирует файл документа (путь — в атрибуте `file_ref` относительно `CopyFile:SourceRoot`) в каталог
   `CopyFile:TargetRoot/<TargetFolder>` под именем `{docId}_{fileName}` и сразу завершает этап. Запись идёт через временный
   файл с атомарным переименованием, поэтому повтор безопасен.
+- **`SmbSendToSigningStage`** / **`SmbWaitSignedStage`** работают как `SendToSigningStage` / `WaitSignedStage`, но
+  с каталогами на общем ресурсе SMB (SMBLibrary, SMB2/3, порт 445) без монтирования. Каталоги задаются путями внутри
+  ресурса `SmbSigning:Share`; перемещение — переименование на сервере. Каждый шаг открывает своё подключение. Имя файла —
+  только имя или UNC-путь на том же сервере и ресурсе (`\\files.local\docs\in\doc.pdf`), иначе маршрут завершается с
+  `FAILED`. Вся работа с протоколом — в `SmbClient`.
 - **`HttpSubmitStage`** отправляет `POST <Path>` с заголовком `Idempotency-Key: <request_id>` и телом
   `{ requestId, docId, docType, stageKey, attributes }`; ответы `PENDING` и `DONE` завершают этап. **`HttpWaitStage`** опрашивает
   `GET <Path>/<id>` (ресурс должен быть доступен и после завершения запроса) и по истечении срока вызывает
@@ -320,6 +328,12 @@ $env:SIGN_POSTGRES = "Host=...;Database=...;Username=...;Password=..."; dotnet e
 | `SignedFiles:Root`, `SignedFiles:ReadTimeout` | — | Только с `AddSignedFiles()`: корень общего ресурса для обработчиков, возвращающих ссылку на файл |
 | `CopyFile:SourceRoot`, `CopyFile:TargetRoot` | — | Только с `AddCopyFileStage()`: абсолютные корни исходных и целевых файлов |
 | `CopyFile:CopyTimeout` | `00:01:00` | Максимальное время копирования одного файла |
+| `SmbSigning:Server`, `SmbSigning:Share` | — | Только с `AddSmbSigningStages()`: сервер SMB и имя ресурса |
+| `SmbSigning:Domain`, `SmbSigning:UserName`, `SmbSigning:Password` | — | Учётная запись SMB; пустое имя — анонимный вход. **Пароль не храните в репозитории** |
+| `SmbSigning:SourceDirectory`, `SigningDirectory`, `SignedDirectory`, `FinalDirectory` | — | Каталоги — пути внутри ресурса (`in\signing`), как у `FileSigning` |
+| `SmbSigning:SignatureSuffix` | `.sig` | Суффикс файла подписи |
+| `SmbSigning:ResponseTimeout` | `00:00:10` | Сколько ждать ответа сервера на один запрос SMB |
+| `SmbSigning:IoTimeout` | `00:01:00` | Максимальное время операций одного шага, включая подключение |
 | `HttpStage:BaseAddress` | — | Только с `AddHttpStages()`: адрес HTTP-сервиса этапов |
 | `HttpStage:Timeout` | `00:00:30` | Тайм-аут одного HTTP-запроса |
 | `Router:TickInterval` | `00:00:05` | Пауза между тактами, если такт не выбрал пачку целиком |

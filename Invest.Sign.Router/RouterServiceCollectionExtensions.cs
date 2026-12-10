@@ -104,6 +104,20 @@ public static class RouterServiceCollectionExtensions
     }
 
     /// <summary>
+    /// Регистрирует обработчики этапов <see cref="SmbSendToSigningStage"/> и <see cref="SmbWaitSignedStage"/> — подписание
+    /// через каталоги на общем ресурсе SMB. Настройки — секция <c>SmbSigning</c>.
+    /// </summary>
+    public static IServiceCollection AddSmbSigningStages(this IServiceCollection services)
+    {
+        services.AddValidatedOptions<SmbSigningOptions>(SmbSigningOptions.SectionName, o => o.Validate());
+        services.AddSingleton(sp =>
+            new SmbSendToSigningStageHandler(sp.GetRequiredService<IOptions<SmbSigningOptions>>().Value));
+        services.AddSingleton(sp =>
+            new SmbWaitSignedStageHandler(sp.GetRequiredService<IOptions<SmbSigningOptions>>().Value));
+        return services;
+    }
+
+    /// <summary>
     /// Подключает чтение файлов результата с общего ресурса (<see cref="FileSystemSignedFileSource"/>) для обработчиков,
     /// которые возвращают только ссылку на файл. Настройки — секция <c>SignedFiles</c>.
     /// </summary>

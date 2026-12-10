@@ -8,6 +8,10 @@
     <InternalsVisibleTo Include="Invest.Sign.Router.IntegrationTests" />
   </ItemGroup>
 
+  <ItemGroup>
+    <PackageReference Include="SMBLibrary" Version="1.5.8.1" />
+  </ItemGroup>
+
   <PropertyGroup>
     <TargetFramework>net10.0</TargetFramework>
     <ImplicitUsings>enable</ImplicitUsings>
